@@ -1241,6 +1241,23 @@ public:
         else return !K.fft_cache_.empty() && fft::fft_exponent(K, len) >= 0;
     }
 
+    // Política del generador aleatorio (fase 9): ¿es seguro sustituir productos
+    // de la regla Auto (operator*) de hasta Lmax coeficientes por otro cálculo
+    // (mul_no_rng, composición, half-GCD...) sin alterar el consumo del
+    // generador?  Un producto Auto solo pide la raíz de la FFT (y con ella el
+    // generador) si la caché del cuerpo está vacía, el cuerpo admite una FFT de
+    // 64 y el producto tiene L >= 64 coeficientes (regla original de mul).
+    // Basta con que falle una de las tres para que ni el cálculo original ni su
+    // sustituto toquen el generador.  La condición es conservadora (puede dar
+    // false en casos en que el original tampoco lo habría tocado) y era la que
+    // repetían gcd_ext, distinct_degree y Frobenius::rng_intacto; se reúne aquí
+    // para que las rutas nuevas la usen sin volver a deducirla.  Sin cota de
+    // longitud (kSinCota) solo cuentan las dos primeras condiciones.
+    static constexpr std::size_t kSinCota = static_cast<std::size_t>(-1);
+    static bool productos_sin_rng(const Field& K, std::size_t Lmax = kSinCota) {
+        return !K.fft_cache_.empty() || fft::fft_exponent(K, 64) < 0 || Lmax < 64;
+    }
+
     // Fase 6 (Fp64 con tablas FFT): el mismo paso de Newton, k = ceil(n/2) y
     // x_n = x_k - x^k·(x_k·e) mod x^n, con e = coeficientes k..n-1 de a·x_k
     // (a·x_k ≡ 1 mod x^k).  (a mod x^n)·x_k tiene n + k - 1 coeficientes; con una
@@ -1481,7 +1498,7 @@ public:
         // algoritmo.  Para que la secuencia aleatoria no cambie, el camino rápido
         // solo se usa si esa raíz ya existe o si el cuerpo no admite una FFT de
         // tamaño 64 (entonces el original nunca la pediría).
-        if (K.fft_cache_.empty() && fft::fft_exponent(K, 64) >= 0) return gcd_ext_classic(a, b);
+        if (!productos_sin_rng(K)) return gcd_ext_classic(a, b);
         // M acumula la matriz de cocientes: (r0, r1) = M·(a, b) en todo momento.
         Poly r0 = a, r1 = b;
         Mat2 M = identidad(K);
@@ -2084,9 +2101,9 @@ public:
         // tests/test_fase6_ddf.cpp (sección 4) tiene casos en frío que fallan
         // si se retira (F_577 de grado 80, F_961 y F_(2^64-2^32+1) dispersos).
         bool rng_intacto() const {
-            const Field& K = red_.modulus().field();
-            if (!K.fft_cache_.empty() || fft::fft_exponent(K, 64) < 0) return true;
-            return 2 * red_.modulus().degree() - 1 < 64;
+            // (Fase 9: la condición vive en productos_sin_rng.)
+            const int L = 2 * red_.modulus().degree() - 1;
+            return productos_sin_rng(red_.modulus().field(), L < 0 ? 0 : static_cast<std::size_t>(L));
         }
     };
 
@@ -2222,7 +2239,7 @@ private:
         int d = 1;
         if (permitir_ks && usar_ddf_ks(K, g.degree())) {
             H = frob.siguiente(H);  // H_1: el mismo primer paso en los dos caminos
-            if (!K.fft_cache_.empty() || fft::fft_exponent(K, 64) < 0) return ddf_ks(g, H, frob);
+            if (productos_sin_rng(K)) return ddf_ks(g, H, frob);
             // Camino original, con H_1 ya calculado.
             Poly hd = gcd(H - x, g);
             if (hd.degree() > 0) {
