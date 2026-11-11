@@ -2555,6 +2555,7 @@ public:
         std::vector<Poly> factors;
         std::vector<Poly> stack;
         stack.push_back(monic());
+        std::optional<Poly> Hq;  // fase 9: x^q mod *this (ver edf_con_frobenius), si hace falta
         while (!stack.empty()) {
             Poly g = std::move(stack.back());
             stack.pop_back();
@@ -2563,7 +2564,13 @@ public:
             if (g.degree() % r != 0)
                 throw std::invalid_argument(
                     "equal_degree: la entrada no es producto de irreducibles distintos de grado r");
-            Poly d = equal_degree_split(g, r);
+            const Poly* hq = nullptr;
+            if (edf_con_frobenius(g, r, degree())) {
+                // g divide a *this: (x^q mod *this) mod g = x^q mod g.
+                if (!Hq) Hq = pow_mod(variable(*K_), K_->cardinality(), *this);
+                hq = &*Hq;
+            }
+            Poly d = equal_degree_split(g, r, hq);
             stack.push_back(d);
             stack.push_back(g / d);
         }
@@ -3411,6 +3418,28 @@ private:
         return r;
     }
 
+    // ---- EDF con norma por Frobenius (fase 9) --------------------------------
+    // ¿Usa equal_degree_split la norma por Frobenius para separar g (producto
+    // de irreducibles de grado r) dentro de un equal_degree de grado n_top?
+    //   * Solo con q impar y r >= 2 (con r = 1 la norma es a).
+    //   * Generador: el camino nuevo añade x^q mod *this (productos de hasta
+    //     2·n_top - 1 coeficientes) y cambia los productos de cada intento;
+    //     solo se toma si ninguno puede pedir la raíz de la FFT
+    //     (productos_sin_rng).  La condición se mira en cada trozo: si el
+    //     camino original llena la caché a mitad de la EDF, los trozos
+    //     siguientes ya pueden usar el nuevo.
+    //   * Coste: preparar g cuesta deg g productos (las potencias de x^q mod
+    //     g) y cada intento ahorra (r - 1) potencias de q, unos (r - 1)·
+    //     (1,5·log2(q) - 2) productos.  Se usa si un solo intento ya lo paga.
+    //     Con q diminuto (F_3, F_7) no se cumple nunca.
+    static bool edf_con_frobenius(const Poly& g, int r, int n_top) {
+        const Field& K = g.field();
+        if (r < 2 || n_top < 1 || K.characteristic() == 2) return false;
+        if (!productos_sin_rng(K, 2 * static_cast<std::size_t>(n_top) - 1)) return false;
+        const std::size_t B = mpz_sizeinbase(K.cardinality().get_mpz_t(), 2);
+        return static_cast<std::size_t>(g.degree()) <= (static_cast<std::size_t>(r) - 1) * (3 * B / 2 - 2);
+    }
+
     // ---- a^k mod m con ventana deslizante (fase 9) ---------------------------
     // Con base general, pow_mod hace bitlen(k) - 1 cuadrados y popcount(k) - 1
     // productos.  La ventana deslizante de ancho w precalcula las potencias
@@ -3613,7 +3642,22 @@ private:
     // degree-r irreducibles, deg g > r), return a nontrivial factor.
     // Si tras kMaxSplitAttempts intentos no hay división, la entrada no cumple
     // la precondición (ver equal_degree) y se lanza std::invalid_argument.
-    static Poly equal_degree_split(const Poly& g, int r) {
+    //
+    // Fase 9 (q impar, r >= 2): norma por Frobenius.  El original eleva a
+    // (q^r - 1)/2, un exponente de r·log2(q) bits.  Como
+    //     (q^r - 1)/2 = (1 + q + ... + q^(r-1)) · (q - 1)/2,
+    // a^((q^r-1)/2) = N^((q-1)/2) con N = a · a^q · ... · a^(q^(r-1)), y
+    // elevar a q es componer con x^q: t(x)^q = t(x^q) mod g.  Con las
+    // potencias de H = x^q mod g precalculadas (Composer con k = deg g: cada
+    // composición es una combinación lineal, sin productos de polinomios), N
+    // cuesta r - 1 composiciones y r - 1 productos, y solo queda una potencia
+    // de log2(q) bits: con q = 2^61 - 1 y r = 6, de 366 cuadrados y ~180
+    // productos a 60 cuadrados y ~20 productos por intento.  El valor de b es
+    // el mismo polinomio (el resto módulo g es único), así que el mcd, el
+    // factor devuelto y la secuencia de intentos son idénticos; `a` se sigue
+    // sacando del generador exactamente igual.  Hq = x^q módulo un múltiplo de
+    // g (nulo = camino original).
+    static Poly equal_degree_split(const Poly& g, int r, const Poly* Hq = nullptr) {
         const Field& K = g.field();
         const BigInt q = K.cardinality();
         const bool even_char = (K.characteristic() == 2);
@@ -3621,11 +3665,27 @@ private:
         // s = log2(q), trace over F_{q^r}/F_2 uses s*r squarings.
         const unsigned long s = even_char ? (bit_length(q) - 1) : 0;
 
+        std::optional<Reducer> red;     // fase 9: solo con la norma por Frobenius
+        std::optional<Composer> frob;   // t -> t^q mod g
+        BigInt e_norma;                 // (q - 1)/2
+        if (Hq && !even_char) {
+            red.emplace(g);
+            frob.emplace(*Hq % g, *red, static_cast<std::size_t>(g.degree()));
+            e_norma = (q - 1) / 2;
+        }
+
         for (int attempt = 0; attempt < kMaxSplitAttempts; ++attempt) {
             Poly a = Poly::random(K, g.degree() - 1) % g;
             if (a.degree() <= 0) continue;
             Poly b(K);
-            if (!even_char) {
+            if (frob) {
+                Poly N = a, t = a;
+                for (int j = 1; j < r; ++j) {
+                    t = frob->compose(t);              // a^(q^j) mod g
+                    N = red->reduce(N.mul_no_rng(t));  // a^(1 + q + ... + q^j) mod g
+                }
+                b = pow_mod(std::move(N), e_norma, *red) - one(K);
+            } else if (!even_char) {
                 BigInt e = (ipow(q, static_cast<unsigned long>(r)) - 1) / 2;
                 b = pow_mod(a, e, g) - one(K);
             } else {
