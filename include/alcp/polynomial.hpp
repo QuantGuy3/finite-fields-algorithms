@@ -2254,6 +2254,13 @@ public:
                 return pow_x_mod(K, k, red);
             }
         }
+        // Fase 9: base general con ventana deslizante, si ahorra productos y
+        // ningún producto puede tocar el generador (ver pow_mod_ventana).
+        if (a.K_ == m.K_ && m.degree() >= 1 && k > 0) {
+            const PlanVentana plan = plan_ventana(k);
+            if (plan.w != 0 && productos_sin_rng(K, 2 * static_cast<std::size_t>(m.degree()) - 1))
+                return pow_mod_ventana(a % m, k, red, plan);
+        }
         Poly result = red.reduce(one(K));
         a = a % m;
         while (k > 0) {
@@ -3401,6 +3408,101 @@ private:
             r = red.reduce(r * r);
             if (mpz_tstbit(kz, static_cast<mp_bitcnt_t>(i))) r = por_x_mod(r, m, inv_lead);
         }
+        return r;
+    }
+
+    // ---- a^k mod m con ventana deslizante (fase 9) ---------------------------
+    // Con base general, pow_mod hace bitlen(k) - 1 cuadrados y popcount(k) - 1
+    // productos.  La ventana deslizante de ancho w precalcula las potencias
+    // impares a, a^3, ..., a^(2^w - 1) (un cuadrado y 2^(w-1) - 1 productos) y
+    // recorre k de mayor a menor: los cuadrados son los mismos, pero solo hay
+    // un producto por ventana (un grupo de hasta w bits que empieza y acaba en
+    // 1).  Con k = (q - 1)/2 y q = 2^61 - 1 (todos los bits a 1) son 59 + 8 +
+    // 12 productos en lugar de 59 + 59; con exponentes dispersos (q =
+    // 998244353) no gana y no se usa.  a^k mod m es único: resultado idéntico.
+    //
+    // Los productos son OTROS que los del pow_mod original (aunque con la
+    // misma regla Auto), así que solo se usa cuando ninguno, ni los de antes
+    // ni los de ahora, puede pedir la raíz de la FFT (productos_sin_rng con
+    // 2·deg m - 1 coeficientes).  En frío con un cuerpo con FFT y deg m >= 33
+    // se deja el pow_mod de siempre: con base general no se puede saber qué
+    // producto del original la habría pedido.
+    //
+    // plan_ventana elige el ancho (2..6) que menos productos necesita, contando
+    // solo las potencias impares que de verdad se usan, y devuelve w = 0 si
+    // ninguno ahorra al menos dos productos frente al método binario.
+    struct PlanVentana {
+        unsigned w = 0;     // ancho de la ventana; 0 = método binario
+        unsigned maxv = 1;  // mayor valor (impar) de una ventana
+    };
+    // Recorre las ventanas de ancho w de k (de mayor a menor) y llama a
+    // fn(posición alta, posición baja, valor) por cada una.
+    template <class Fn>
+    static void recorre_ventanas(mpz_srcptr kz, unsigned w, Fn&& fn) {
+        long i = static_cast<long>(mpz_sizeinbase(kz, 2)) - 1;
+        while (i >= 0) {
+            if (!mpz_tstbit(kz, static_cast<mp_bitcnt_t>(i))) {
+                --i;
+                continue;
+            }
+            long j = std::max<long>(i - static_cast<long>(w) + 1, 0);
+            while (!mpz_tstbit(kz, static_cast<mp_bitcnt_t>(j))) ++j;
+            unsigned v = 0;
+            for (long t = i; t >= j; --t) v = 2 * v + static_cast<unsigned>(mpz_tstbit(kz, static_cast<mp_bitcnt_t>(t)));
+            fn(i, j, v);
+            i = j - 1;
+        }
+    }
+    static PlanVentana plan_ventana(const BigInt& k) {
+        const mpz_srcptr kz = k.get_mpz_t();
+        const std::size_t bits = mpz_sizeinbase(kz, 2);
+        PlanVentana mejor;
+        if (bits < 8) return mejor;  // (como mucho 6 productos: nada que ganar)
+        // Productos que no son cuadrados de la cadena principal.
+        std::size_t coste = mpz_popcount(kz) - 1;  // método binario
+        for (unsigned w = 2; w <= 6; ++w) {
+            std::size_t ventanas = 0;
+            unsigned maxv = 1;
+            recorre_ventanas(kz, w, [&](long, long, unsigned v) {
+                ++ventanas;
+                maxv = std::max(maxv, v);
+            });
+            // Tabla: a² y (maxv - 1)/2 productos; después, uno por ventana
+            // salvo la primera.  (La primera ventana ahorra además sus
+            // cuadrados, que aquí no se cuentan: margen a favor.)
+            const std::size_t c = (maxv > 1 ? 1 + (maxv - 1) / 2 : 0) + (ventanas - 1);
+            if (c + 2 <= coste) {
+                coste = c;
+                mejor.w = w;
+                mejor.maxv = maxv;
+            }
+        }
+        return mejor;
+    }
+    // a^k mod m con el plan dado (plan.w >= 2, k >= 1, a ya reducido módulo m).
+    static Poly pow_mod_ventana(const Poly& a, const BigInt& k, const Reducer& red, const PlanVentana& plan) {
+        std::vector<Poly> impares;  // a^1, a^3, ..., a^maxv
+        impares.reserve((plan.maxv + 1) / 2);
+        impares.push_back(a);
+        if (plan.maxv > 1) {
+            const Poly a2 = red.reduce(a * a);
+            for (unsigned v = 3; v <= plan.maxv; v += 2) impares.push_back(red.reduce(impares.back() * a2));
+        }
+        Poly r(a.field());
+        bool vacio = true;
+        long previo = static_cast<long>(mpz_sizeinbase(k.get_mpz_t(), 2));  // bit siguiente al último tratado
+        recorre_ventanas(k.get_mpz_t(), plan.w, [&](long i, long j, unsigned v) {
+            if (vacio) {
+                r = impares[v >> 1];
+                vacio = false;
+            } else {
+                for (long t = previo - 1; t >= j; --t) r = red.reduce(r * r);  // ceros intermedios y la ventana
+                r = red.reduce(r * impares[v >> 1]);
+            }
+            (void)i;
+            previo = j;
+        });
+        for (long t = previo - 1; t >= 0; --t) r = red.reduce(r * r);  // ceros finales
         return r;
     }
 
