@@ -2899,11 +2899,20 @@ private:
     // termina con el Euclides clásico en sitio: la mitad del umbral de entrada
     // (con NTT, 480; el barrido daba 1,07-1,12x a grado 1000 con 256 y 512).
     // Con ALCP_HGCD_UMBRAL, el mismo valor (así se calibró).
+    // Fase 9: con los umbrales recalibrados (ver umbral_hgcd), el propio
+    // umbral de entrada.  Ese umbral es ya el menor grado en que UN nivel de
+    // half-GCD gana al clásico (bench/calibra_hgcd_nivel.cpp), así que por
+    // debajo de él otro nivel pierde.  Sin AVX2 y con p < 2^31, donde siguen
+    // los umbrales de la fase 7, la mitad, como entonces.
     static std::size_t umbral_sigue_gcd(const Field& K) {
 #ifdef ALCP_HGCD_UMBRAL
         (void)K;
         return ALCP_HGCD_UMBRAL;
 #else
+        if constexpr (fft::NativeWordField<Field>) {
+            const euclides::W p = K.modulus64();
+            if (p >= (euclides::W(1) << 31) || euclides::usa_avx2(p)) return umbral_hgcd(K, false);
+        }
         return std::max(kHgcdMin, umbral_hgcd(K, false) / 2);
 #endif
     }
@@ -2940,11 +2949,52 @@ private:
         return ALCP_HGCD_UMBRAL;  // solo para calibrar (bench/calibra_hgcd.cpp)
 #endif
         if constexpr (fft::NativeWordField<Field>) {
-            if (hgcd_con_ntt(K)) return ext ? 256 : 1792;  // fase 7: gcd 960 -> 1792 (resto fusionado)
             const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
-            if (bits <= 16) return ext ? 256 : 768;
-            if (bits <= 32) return ext ? 1024 : 4096;
-            return ext ? 1024 : 8192;
+            if (ext) {  // gcd_ext: sin cambios desde la fase 7
+                if (hgcd_con_ntt(K) || bits <= 16) return 256;
+                return 1024;
+            }
+            // gcd, fase 9.  El Euclides clásico es mucho más rápido que cuando
+            // se fijaron los umbrales (filas AVX2 de la fase 8 con p < 2^31 y
+            // paso sin inversión de la fase 9) y el half-GCD no ha cambiado.
+            // bench/calibra_hgcd_nivel.cpp (Zen 3, en serie; clásico / un nivel
+            // de half-GCD seguido del clásico, grados n y n - 1):
+            //      n          1024 1536 2048 3072 4096 6144 8192 12288 16384
+            //   con NTT:
+            //   F_998244353   0,49 0,45 0,58 0,57 0,77 0,79 1,09 1,10 1,58
+            //   F_65537       0,50 0,48 0,61 0,55 0,90 0,81 1,12 1,16 1,66
+            //   F_(29·2^57+1) 1,12 1,25 1,47 1,55 1,89 2,05 2,45 2,55 2,82
+            //   sin NTT:
+            //   F_101         0,65 0,83 0,77 0,95 1,03 1,24 1,35 1,64 1,70
+            //   F_65521       0,53 0,63 0,59 0,69 0,75 0,90 1,00 1,20 1,34
+            //   F_1048573     0,49 0,56 0,53 0,60 0,67 0,79 0,88 1,05 1,17
+            //   F_(2^31-1)    0,38 0,41 0,39 0,42 0,50 0,56 0,69 0,74 0,90
+            //   F_4294967311  0,69 0,75 0,86 0,98 1,20 1,38 1,57 1,88 2,01
+            //   F_(2^61-1)    0,65 0,70 0,77 0,83 0,95 1,10 1,25 1,43 1,67
+            // Es decir, con los umbrales anteriores (1792 con NTT, 768 con p <
+            // 2^16) gcd era hasta 2 veces MÁS LENTO que el clásico entre esos
+            // grados y los nuevos.  Umbral: el primer grado en que gana.  Con
+            // p < 2^31 sin NTT crece con los bits de p (los huecos de
+            // Kronecker): 4096 hasta 8 bits, 8192 hasta 16, 12288 hasta 20 y
+            // 24576 (extrapolado) hasta 31.  Con p >= 2^31 el clásico usa las
+            // filas escalares: 1024 con NTT (no se midió por debajo); sin NTT,
+            // 4096 hasta 48 bits y 6144 por encima.
+            const euclides::W p = K.modulus64();
+            if (p >= (euclides::W(1) << 31)) {
+                if (hgcd_con_ntt(K)) return 1024;
+                return bits <= 48 ? 4096 : 6144;
+            }
+            if (!euclides::usa_avx2(p)) {
+                // Sin AVX2 el clásico es el de la fase 7: sus umbrales (no se
+                // han vuelto a medir con el paso sin inversión).
+                if (hgcd_con_ntt(K)) return 1792;
+                return bits <= 16 ? 768 : 4096;
+            }
+            if (hgcd_con_ntt(K)) return 8192;
+            if (bits <= 8) return 4096;
+            if (bits <= 16) return 8192;
+            if (bits <= 20) return 12288;
+            return 24576;
         } else if constexpr (std::is_same_v<Elem, BigInt>) {
             (void)K;
             return ext ? 128 : 384;
