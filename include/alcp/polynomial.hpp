@@ -3765,10 +3765,16 @@ private:
                 BigInt e = (ipow(q, static_cast<unsigned long>(r)) - 1) / 2;
                 b = pow_mod(a, e, g) - one(K);
             } else {
+                // Fase 9: las reducciones usan un Reducer (inverso de Newton o
+                // tabla amortizados entre los s·r cuadrados) en lugar de una
+                // división completa cada vez, y la suma no se reduce: trace y
+                // cur ya tienen grado < deg g.  Mismos restos: mismo b.  (En
+                // característica 2 no hay FFT ni consumo del generador.)
+                if (!red) red.emplace(g);
                 Poly trace = zero(K), cur = a;
                 for (unsigned long i = 0; i < s * static_cast<unsigned long>(r); ++i) {
-                    trace = (trace + cur) % g;
-                    cur = (cur * cur) % g;
+                    trace = trace + cur;
+                    cur = red->reduce(cur * cur);
                 }
                 b = trace;
             }
