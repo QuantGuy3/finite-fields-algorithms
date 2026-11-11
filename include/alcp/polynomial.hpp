@@ -2114,6 +2114,15 @@ public:
         a.require_same_field(m);
         const Field& K = a.field();
         if (k < 0) { a = inv_mod(a, m); k = -k; }
+        // Fase 9: con base x (el primer paso de Frobenius de is_irreducible,
+        // distinct_degree y factor), de izquierda a derecha (ver pow_x_mod).
+        if (a.K_ == m.K_ && es_x(a)) {
+            const PowX plan = pow_x_plan(K, k, m.degree());
+            if (plan != PowX::No) {
+                if (plan == PowX::ConRaiz) (void)fft::tables(K, 6);  // la raíz que habría pedido el original
+                return pow_x_mod(K, k, red);
+            }
+        }
         Poly result = red.reduce(one(K));
         a = a % m;
         while (k > 0) {
@@ -3168,6 +3177,100 @@ private:
         if (use_fft) return Poly(*K_, fft::convolve(*K_, c_, o.c_));
         if (small >= kKaratsubaCutoff) return mul_karatsuba(o);
         return mul_school(o);
+    }
+
+    // ---- x^k mod m de izquierda a derecha (fase 9) ---------------------------
+    // pow_mod recorre los bits de k de menor a mayor: bitlen(k) cuadrados y
+    // popcount(k) productos, todos de tamaño completo.  Con base x conviene el
+    // orden contrario (el «PowerXMod» de NTL): r <- r² y, si el bit es 1,
+    // r <- r·x, que no es un producto sino un desplazamiento y la resta de un
+    // múltiplo de m (O(n) operaciones de cuerpo).  Además, mientras el prefijo
+    // de bits leído vale e < n = deg m, x^e es un monomio y no hay nada que
+    // calcular: se ahorran también los ~log2(n) primeros cuadrados.  En total
+    // bitlen(k) - log2(n) cuadrados y ningún producto general: con k = q =
+    // 2^61 - 1 o 2^127 - 1 (todos los bits a 1), la mitad del trabajo.
+    // x^k mod m es único y los coeficientes son canónicos: resultado idéntico.
+    //
+    // Generador aleatorio.  Los cuadrados usan la regla Auto (operator*), como
+    // el pow_mod original, pero son OTROS productos, así que el camino rápido
+    // solo se toma cuando se sabe qué habría hecho el original con el
+    // generador (pow_x_plan):
+    //   * Si: ningún producto de hasta 2n - 1 coeficientes puede pedir la raíz
+    //     de la FFT (productos_sin_rng); ni el original ni este la piden.
+    //   * Fp64 con la caché vacía, n >= 33 y FFT de 128 (capacidad >= 7): en
+    //     Fp64 un producto Auto con FFT posible para su longitud L pide la
+    //     raíz si y solo si L >= 64 (prefer_kronecker es falso con FFT).  En
+    //     el original los operandos son monomios exactos mientras el exponente
+    //     es < n: los cuadrados de x^(2^i) tienen L = 2^(i+1) + 1 y los
+    //     productos x^(k mod 2^i)·x^(2^i), L <= 2^(i+1).  Con k >= 64 se eleva
+    //     al cuadrado x^32 (32 < n), L = 65 <= 128: pide la raíz.  Con k = 63
+    //     el último producto es x^31·x^32, L = 64: la pide.  Con k < 63 ningún
+    //     producto llega a 64.  Luego el original consume el generador si y
+    //     solo si k >= 63 (ConRaiz: se pide aquí antes de empezar, y los
+    //     productos siguientes ya no pueden consumirlo); con k < 63 este
+    //     camino hace como mucho un cuadrado, de x^(k/2), con L <= 63 (Si).
+    //   * No: en cualquier otro caso en frío (Fp GMP, FpN2 y extensiones, o
+    //     Fp64 con FFT de 64 pero no de 128) lo que pide el original depende
+    //     de los datos; se deja el pow_mod de siempre.
+    // tests/test_fase9_powx.cpp comprueba en frío las tres ramas.
+    enum class PowX { No, Si, ConRaiz };
+    static PowX pow_x_plan(const Field& K, const BigInt& k, int n) {
+        if (n < 2 || k <= 0) return PowX::No;  // con n < 2, x mod m ya no es x
+        const std::size_t Lmax = 2 * static_cast<std::size_t>(n) - 1;
+        if (productos_sin_rng(K, Lmax)) return PowX::Si;
+        if constexpr (fft::NativeWordField<Field>) {
+            if (fft::fft_exponent(K, 65) < 0) return PowX::No;  // (aquí n >= 33: 65 <= 2n - 1)
+            return k >= 63 ? PowX::ConRaiz : PowX::Si;
+        } else {
+            return PowX::No;
+        }
+    }
+
+    // ¿Es a exactamente el polinomio x?
+    static bool es_x(const Poly& a) {
+        return a.c_.size() == 2 && a.K_->is_zero(a.c_[0]) && a.K_->is_one(a.c_[1]);
+    }
+
+    // r·x mod m, con deg r < n = deg m (n >= 1) e inv_lead = lc(m)^{-1}: los
+    // coeficientes suben un grado y, si aparece el de grado n, se resta
+    // (r_{n-1}/lc(m))·m.
+    static Poly por_x_mod(const Poly& r, const Poly& m, const Elem& inv_lead) {
+        if (r.is_zero()) return r;
+        const Field& K = *r.K_;
+        const std::size_t n = m.c_.size() - 1;
+        std::vector<Elem> v;
+        v.reserve(r.c_.size() + 1);
+        v.push_back(K.zero());
+        v.insert(v.end(), r.c_.begin(), r.c_.end());
+        if (v.size() == n + 1) {
+            const Elem factor = K.mul(v[n], inv_lead);
+            v.pop_back();
+            for (std::size_t j = 0; j < n; ++j) v[j] = K.sub(v[j], K.mul(factor, m.c_[j]));
+        }
+        return Poly(K, std::move(v));
+    }
+
+    // x^k mod m (m = red.modulus() de grado n >= 2, k >= 1); ver arriba.
+    static Poly pow_x_mod(const Field& K, const BigInt& k, const Reducer& red) {
+        const Poly& m = red.modulus();
+        const std::size_t n = static_cast<std::size_t>(m.degree());
+        const mpz_srcptr kz = k.get_mpz_t();
+        std::size_t i = mpz_sizeinbase(kz, 2);  // bits pendientes: i-1, ..., 0
+        std::size_t e = 0;                      // valor del prefijo ya leído, < n
+        while (i > 0) {
+            const std::size_t e2 = 2 * e + static_cast<std::size_t>(mpz_tstbit(kz, static_cast<mp_bitcnt_t>(i - 1)));
+            if (e2 >= n) break;
+            e = e2;
+            --i;
+        }
+        Poly r = monomial(K, e, K.one());
+        if (i == 0) return r;
+        const Elem inv_lead = K.inv(m.lead());
+        while (i-- > 0) {
+            r = red.reduce(r * r);
+            if (mpz_tstbit(kz, static_cast<mp_bitcnt_t>(i))) r = por_x_mod(r, m, inv_lead);
+        }
+        return r;
     }
 
     // ---- Karatsuba sobre vistas -------------------------------------------
