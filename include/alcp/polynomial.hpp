@@ -1156,6 +1156,7 @@ public:
     Poly mul_school(const Poly& o) const {
         require_same_field(o);
         if (is_zero() || o.is_zero()) return zero(*K_);
+        const bool cuadrado = (this == &o);  // fase 9: a² por simetría (ver abajo)
         if constexpr (std::is_same_v<Field, Fp64>) {
             // Fase 6 (p pequeño, p. ej. F_101): el mismo doble bucle con un
             // acumulador de 64 bits.  Cada coeficiente del producto recibe a lo
@@ -1165,11 +1166,31 @@ public:
             const std::size_t na = c_.size(), nb = o.c_.size();
             if (K_->acc64_cabe(std::min(na, nb))) {
                 std::vector<std::uint64_t> acc(na + nb - 1, 0);
-                for (std::size_t i = 0; i < na; ++i) {
-                    const std::uint64_t ci = c_[i];
-                    if (ci == 0) continue;
-                    std::uint64_t* fila = acc.data() + i;
-                    for (std::size_t j = 0; j < nb; ++j) fila[j] += ci * o.c_[j];
+                if (cuadrado) {
+                    // Fase 9: a² por simetría.  c_i·c_j y c_j·c_i son el mismo
+                    // producto: se suma una vez c_i² y, para j > i, 2·c_i·c_j.
+                    // Cada acumulador recibe exactamente el mismo entero que
+                    // en el bucle general (la misma suma, agrupada), así que la
+                    // cota de acc64_cabe sigue valiendo; 2·c_i·c_j < 2^64
+                    // porque con dos o más términos 2·(p-1)² cabe.  En
+                    // característica 2 los términos cruzados se anulan.
+                    const bool car2 = K_->modulus64() == 2;
+                    for (std::size_t i = 0; i < na; ++i) {
+                        const std::uint64_t ci = c_[i];
+                        if (ci == 0) continue;
+                        acc[2 * i] += ci * ci;
+                        if (car2) continue;
+                        const std::uint64_t d = 2 * ci;
+                        std::uint64_t* fila = acc.data() + i;
+                        for (std::size_t j = i + 1; j < na; ++j) fila[j] += d * c_[j];
+                    }
+                } else {
+                    for (std::size_t i = 0; i < na; ++i) {
+                        const std::uint64_t ci = c_[i];
+                        if (ci == 0) continue;
+                        std::uint64_t* fila = acc.data() + i;
+                        for (std::size_t j = 0; j < nb; ++j) fila[j] += ci * o.c_[j];
+                    }
                 }
                 std::vector<Elem> r(acc.size());
                 for (std::size_t k = 0; k < acc.size(); ++k) r[k] = K_->reduce64(acc[k]);
@@ -1184,6 +1205,21 @@ public:
             std::vector<typename Field::Acc> acc(L);
             for (auto& s : acc) K_->acc_clear(s);
             detail::con_acc_fma(*K_, [&](auto fma) {
+                if (cuadrado) {
+                    // Fase 9: a² por simetría, con d = c_i + c_i (reducido): el
+                    // acumulador recibe d·c_j, congruente con c_i·c_j + c_j·c_i,
+                    // y acc_reduce da el mismo elemento canónico.  Si d = 0
+                    // (característica 2) no hay términos cruzados.
+                    for (std::size_t i = 0; i < c_.size(); ++i) {
+                        if (K_->is_zero(c_[i])) continue;
+                        fma(acc[2 * i], c_[i], c_[i]);
+                        if (i + 1 == c_.size()) break;
+                        const Elem d = K_->add(c_[i], c_[i]);
+                        if (K_->is_zero(d)) continue;
+                        for (std::size_t j = i + 1; j < c_.size(); ++j) fma(acc[i + j], d, c_[j]);
+                    }
+                    return;
+                }
                 for (std::size_t i = 0; i < c_.size(); ++i) {
                     if (K_->is_zero(c_[i])) continue;
                     for (std::size_t j = 0; j < o.c_.size(); ++j) fma(acc[i + j], c_[i], o.c_[j]);
@@ -1194,6 +1230,9 @@ public:
             for (auto& s : acc) r.push_back(K_->acc_reduce(s));
             return Poly(*K_, std::move(r));
         }
+        // (Cuerpos sin acumulación perezosa: ninguno de la librería.  Aquí no
+        // se aprovecha la simetría del cuadrado: no hay cuerpo con que probarlo.)
+        (void)cuadrado;
         std::vector<Elem> r(c_.size() + o.c_.size() - 1, K_->zero());
         for (std::size_t i = 0; i < c_.size(); ++i) {
             if (K_->is_zero(c_[i])) continue;
