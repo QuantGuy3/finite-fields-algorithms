@@ -1240,13 +1240,22 @@ public:
     }
 
     // División escolar (el algoritmo original, port de divmod de cuerpos_finitos.py).
+    // Fase 9: si el divisor es mónico no se invierte su coeficiente principal
+    // (inv(1) = 1, pero K.inv no es gratis: en FpN2 y Fp es un mpz_invert, en
+    // F_q un Euclides extendido de polinomios, y pow_mod, la EDF y la DDF
+    // reducen miles de veces módulo polinomios mónicos de grado pequeño).
     std::pair<Poly, Poly> divmod_school(const Poly& o) const {
         require_same_field(o);
         if (o.is_zero()) throw division_by_zero("division by zero polynomial");
         if (degree() < o.degree()) return {zero(*K_), *this};
+        return divmod_school_inv(o, K_->is_one(o.lead()) ? K_->one() : K_->inv(o.lead()));
+    }
 
+    // La misma división con inv_lead = lc(o)^{-1} ya calculado (Reducer lo
+    // guarda para no repetirlo en cada reducción).  Precondiciones: o no nulo,
+    // deg(*this) >= deg(o) y mismo cuerpo.
+    std::pair<Poly, Poly> divmod_school_inv(const Poly& o, const Elem& inv_lead) const {
         const int db = o.degree();
-        Elem inv_lead = K_->inv(o.lead());
         if constexpr (std::is_same_v<Field, Fp64>) {
             // Fase 6 (p pequeño): la misma división con acumuladores de 64 bits.
             // Cada acumulador parte de un coeficiente < p y recibe a lo sumo
@@ -1496,6 +1505,7 @@ public:
     }
     Poly monic() const {
         if (is_zero()) return *this;
+        if (K_->is_one(c_.back())) return *this;  // fase 9: ya es mónico (sin inversión ni productos por 1)
         return scalar_mul(K_->inv(lead()));
     }
     Poly derivative() const {
@@ -1803,6 +1813,12 @@ public:
     class Reducer {
     public:
         explicit Reducer(const Poly& m) : m_(m) {
+            // Fase 9: el inverso del coeficiente principal se calcula una vez
+            // (y ninguna si m es mónico), no en cada reducción escolar.
+            if (!m_.is_zero()) {
+                const Field& K = m_.field();
+                inv_lead_ = K.is_one(m_.lead()) ? K.one() : K.inv(m_.lead());
+            }
             if constexpr (std::is_same_v<Field, Fp64>) {
                 // Fase 8: el estado de la tabla se crea ya (vacío) para que las
                 // copias del Reducer (Composer, Frobenius) compartan la cuenta
@@ -1836,7 +1852,10 @@ public:
                             m_, std::vector<Elem>(inv_.begin(), inv_.begin() + static_cast<std::ptrdiff_t>(d1)))
                     .second;
             }
-            return a.divmod_school(m_).second;
+            // Fase 9: con el inverso guardado.  Con m = 0 (lanza) o con un
+            // cuerpo igual pero que es otro objeto, la división de siempre.
+            if (m_.is_zero() || a.K_ != m_.K_) return a.divmod_school(m_).second;
+            return a.divmod_school_inv(m_, inv_lead_).second;
         }
 
     private:
@@ -1949,6 +1968,7 @@ public:
         mutable std::vector<Elem> inv_;  // rev(m)^{-1} mod x^{deg m}, o vacío si aún no hace falta
         mutable std::shared_ptr<RepNTT> rep_;  // fase 6: transformadas (solo Fp64), o nulo
         std::shared_ptr<EstadoTabla> tab_;     // fase 8: tabla de reducción (solo Fp64), o nulo
+        Elem inv_lead_{};                      // fase 9: lc(m)^{-1} (sin definir si m = 0)
     };
 
     // Composición modular de Brent-Kung con h fijo: precalcula h^0..h^{k-1}
