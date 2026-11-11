@@ -153,6 +153,21 @@ ALCP_EUC_FN inline void fila2(W* r, const W* b, std::size_t n, W c1, W c0, W p) 
     for (; j < n; ++j) r[j] = (r[j] + c1 * b[j - 1] + c0 * b[j]) % p;  // < 2^63
 }
 
+// r[j] = l2·r[j] + c1·b[j-1] + c0·b[j] mod p para j < n (b[-1] = 0, n >= 1): la
+// fila del paso sin inversión (fase 9, ver resto_sin_inv).  Tres productos de
+// Shoup por coeficiente; cada suma parcial está en [0, 2p) y se reduce.
+ALCP_EUC_FN inline void fila3(W* r, const W* b, std::size_t n, W l2, W c1, W c0, W p) {
+    const V P = set1(p), L2 = set1(l2), LS = set1(shoup32(l2, p)), C1 = set1(c1), CS1 = set1(shoup32(c1, p)),
+            C0 = set1(c0), CS0 = set1(shoup32(c0, p));
+    r[0] = (l2 * r[0] + c0 * b[0]) % p;  // < 2^63
+    std::size_t j = 1;
+    for (; j + 4 <= n; j += 4) {
+        const V t = red(_mm256_add_epi64(mul(L2, LS, ld(r + j), P), mul(C1, CS1, ld(b + j - 1), P)), P);
+        st(r + j, red(_mm256_add_epi64(t, mul(C0, CS0, ld(b + j), P)), P));
+    }
+    for (; j < n; ++j) r[j] = (l2 * r[j] + c1 * b[j - 1] + c0 * b[j]) % p;  // < 3·2^62 < 2^64
+}
+
 #undef ALCP_EUC_FN
 #undef ALCP_EUC_IN
 
@@ -263,6 +278,116 @@ inline int resto(std::vector<W>& a, int da, const std::vector<W>& b, int db, W i
         axpy(a.data() + (dr - db), b.data(), ldb, c, shoup(c, p), p);
         a[static_cast<std::size_t>(dr)] = 0;
     }
+    return grado(a, db - 1);
+}
+
+// ---- Paso de Euclides sin inversión (fase 9) --------------------------------
+// Cada paso de `resto` invierte el coeficiente principal del divisor (K.inv,
+// un Euclides extendido sobre enteros): medido en Zen 3, 36 ns con p de 30
+// bits y 92 ns con p de 61, entre el 35 % y el 50 % de un mcd de grado 16-100
+// (bench/calibra_sininv.cpp).  El mcd mónico no necesita los restos exactos:
+// vale cualquier múltiplo escalar no nulo.  Con cociente de grado 1 (da = db
+// + 1, el caso típico), l = lc(b), a_n = lc(a):
+//     l²·a - (l·a_n·x + (l·a_{n-1} - a_n·b_{m-1}))·b
+// es l² veces el resto de a entre b, y no hace falta dividir.  En una pasada:
+//     a[j] <- l2·a[j] + c1·b[j-1] + c0·b[j],   j < db,
+// con l2 = l², c1 = -l·a_n y c0 = a_n·b_{m-1} - l·a_{n-1}: tres productos por
+// coeficiente en lugar de dos, a cambio de la inversión.  Como l != 0, cada
+// resto tiene el mismo grado y los mismos ceros que el exacto, la sucesión de
+// grados es la misma y el último resto no nulo es un múltiplo escalar del mcd:
+// tras .monic(), el resultado es idéntico bit a bit.  SOLO sirve para el mcd
+// simple (gcd_classic_w): gcd_ext y half-GCD necesitan los cocientes exactos.
+// Los pasos con otro cociente (raros) siguen por `resto`; mezclarlos es
+// correcto por la misma razón.
+//
+// Hasta qué grado del divisor compensa: el producto extra cuesta en proporción
+// a db y la inversión ahorrada no depende de db, así que se decide en cada
+// paso.  Calibrado con bench/calibra_sininv.cpp (Zen 3, mcd de grados n y
+// n - 1, exacto / sin inversión; el paso deja de compensar hacia la mitad del
+// grado n en que se igualan los dos mcd completos):
+//   p de 30-31 bits (K.inv 38 ns): n = 16-48 2,0-2,2x; 100 1,75x; 256 1,33x;
+//     512 1,08x; se igualan en n ≈ 700.
+//   p de 16-20 bits (16-20 ns): 16-48 1,5-1,8x; 100 1,3-1,4x; igual en ≈ 480.
+//   p de 12-13 bits (12-13 ns): 16-48 1,3-1,5x; igual en ≈ 320.
+//   F_101 (7 ns): 8-24 1,15-1,19x; igual en ≈ 100.   F_31 (5,5 ns): 8-16
+//     1,13x; igual en ≈ 55.   F_2, F_3 y F_7 (2-4 ns): 0,9x, nunca compensa.
+//   p >= 2^31 (filas escalares con Shoup de 64 bits): p de 33 bits (40 ns)
+//     16-48 1,3-1,4x, igual en ≈ 230; p de 61-62 bits (90 ns) 16-32 1,7-1,85x,
+//     100 1,33x, igual en ≈ 430.
+// De ahí 13·bits - 44 con p < 2^31 (0 con p < 16) y 3,5·bits con p mayor.  Sin
+// AVX2 las filas de p < 2^31 son escalares y el producto extra pesa más: un
+// tercio (estimado, no medido).
+#ifdef ALCP_EUC_SININV_MAX
+inline std::size_t sin_inv_max(W) { return ALCP_EUC_SININV_MAX; }  // solo para calibrar
+#else
+inline std::size_t sin_inv_max(W p) {
+    std::size_t bits = 0;
+    for (W t = p; t != 0; t >>= 1) ++bits;
+    if (p >= (W(1) << 31)) return 7 * bits / 2;
+    if (bits < 5) return 0;
+    const std::size_t t = 13 * bits - 44;
+    return usa_avx2(p) ? t : t / 3;
+}
+#endif
+
+// a <- múltiplo escalar no nulo de (a mod b), con da = db + 1 y db >= 1 (ver
+// arriba); devuelve el nuevo grado de a.
+inline int resto_sin_inv(std::vector<W>& a, int da, const std::vector<W>& b, int db, W p) {
+    const std::size_t ldb = static_cast<std::size_t>(db);
+    W* r = a.data();
+    const W* B = b.data();
+    const W l = B[ldb], an = r[static_cast<std::size_t>(da)], an1 = r[ldb];
+    if (p < (W(1) << 31)) {
+        // Los productos caben en 64 bits (como en `resto`).
+        const W l2 = l * l % p;
+        const W c1 = (p - l * an % p) % p;
+        const W c0 = (an * B[ldb - 1] + (p - l * an1 % p)) % p;  // < 2^62 + 2^31
+        bool hecho = false;
+#if ALCP_NTT_AVX2
+        if (ldb >= kAvx2Min && usa_avx2(p)) {
+            avx2::fila3(r, B, ldb, l2, c1, c0, p);
+            hecho = true;
+        }
+#endif
+        if (!hecho) {
+            const W mu = ~W(0) / p;
+            W prev = 0;  // b[j - 1], 0 para j = 0
+            for (std::size_t j = 0; j < ldb; ++j) {
+                const W s = l2 * r[j] + c1 * prev + c0 * B[j];  // < 3·2^62 < 2^64
+                prev = B[j];
+                const W qq = static_cast<W>((static_cast<W128>(s) * mu) >> 64);
+                W v = s - qq * p;  // en [0, 2p), como en `resto`
+                v -= p & (0 - static_cast<W>(v >= p));
+                r[j] = v;
+            }
+        }
+    } else {
+        // p < 2^62: tres productos de Shoup de 64 bits, cada uno en [0, 2p)
+        // sin la resta final; las sumas parciales son < 4p < 2^64 y se bajan a
+        // [0, 2p) antes de sumar el siguiente.
+        const auto mulmod = [p](W x, W y) { return static_cast<W>(static_cast<W128>(x) * y % p); };
+        const W l2 = mulmod(l, l);
+        const W lan = mulmod(l, an), lan1 = mulmod(l, an1);
+        const W c1 = lan == 0 ? 0 : p - lan;
+        W c0 = mulmod(an, B[ldb - 1]) + (lan1 == 0 ? 0 : p - lan1);
+        c0 -= p & (0 - static_cast<W>(c0 >= p));
+        const W s2 = shoup(l2, p), s1 = shoup(c1, p), s0 = shoup(c0, p);
+        const W p2 = 2 * p;
+        W prev = 0;
+        for (std::size_t j = 0; j < ldb; ++j) {
+            const W x = r[j], y = B[j];
+            W v = l2 * x - static_cast<W>((static_cast<W128>(s2) * x) >> 64) * p;
+            v += c1 * prev - static_cast<W>((static_cast<W128>(s1) * prev) >> 64) * p;
+            v -= p2 & (0 - static_cast<W>(v >= p2));
+            v += c0 * y - static_cast<W>((static_cast<W128>(s0) * y) >> 64) * p;
+            v -= p2 & (0 - static_cast<W>(v >= p2));
+            v -= p & (0 - static_cast<W>(v >= p));
+            prev = y;
+            r[j] = v;
+        }
+    }
+    a[static_cast<std::size_t>(da)] = 0;
+    a[ldb] = 0;
     return grado(a, db - 1);
 }
 
@@ -1586,8 +1711,14 @@ public:
         if (b.is_zero()) return a.is_zero() ? a : a.monic();
         std::vector<euclides::W> A(a.c_.begin(), a.c_.end()), B(b.c_.begin(), b.c_.end());
         int da = a.degree(), db = b.degree();
+        // Fase 9: con cociente de grado 1 y divisor de grado moderado, el paso
+        // sin inversión (euclides::resto_sin_inv): el resto sale multiplicado
+        // por un escalar, que el .monic() final elimina.
+        const euclides::W p = K.modulus64();
+        const int sin_inv = static_cast<int>(std::min<std::size_t>(euclides::sin_inv_max(p), 1u << 30));
         while (db >= 0) {
-            const int dr = paso_w(K, A, da, B, db, nullptr);
+            const int dr = (da == db + 1 && db >= 1 && db <= sin_inv) ? euclides::resto_sin_inv(A, da, B, db, p)
+                                                                       : paso_w(K, A, da, B, db, nullptr);
             std::swap(A, B);
             da = db;
             db = dr;
