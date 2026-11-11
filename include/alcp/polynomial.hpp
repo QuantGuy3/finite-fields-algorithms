@@ -1056,6 +1056,7 @@ public:
         if (is_zero() || o.is_zero()) return zero(*K_);
         const std::size_t na = c_.size(), nb = o.c_.size();
         if (algo == MulAlgo::Auto) {
+            if (this == &o && car2(*K_)) return cuadrado_car2();  // fase 9: cuadrado lineal
             const std::size_t L = na + nb - 1;
             const std::size_t small = std::min(na, nb);
             const bool can_fft = fft::fft_exponent(*K_, L) >= 0;
@@ -1151,6 +1152,22 @@ public:
             return Poly(*K_, std::move(r));
         } else
             return Poly(*K_, ks::mul_primo(*K_, c_.data(), c_.size(), o.c_.data(), o.c_.size()));
+    }
+
+    // Fase 9: en característica 2 el cuadrado es lineal,
+    //     (Σ a_i x^i)² = Σ a_i² x^(2i),
+    // porque los términos cruzados aparecen dos veces: n productos de
+    // elementos en lugar de un producto de polinomios.  La regla Auto lo usa
+    // para a·a (el mismo objeto): las cadenas de cuadrados de pow_mod, de la
+    // traza de la EDF y del primer paso de Frobenius.  Estos cuerpos no tienen
+    // raíces de la unidad de orden par (q - 1 es impar), así que la regla Auto
+    // nunca pide la raíz de la FFT y no hay consumo del generador que conservar.
+    static bool car2(const Field& K) { return mpz_cmp_ui(K.characteristic().get_mpz_t(), 2) == 0; }
+    Poly cuadrado_car2() const {
+        if (is_zero()) return *this;
+        std::vector<Elem> r(2 * c_.size() - 1, K_->zero());
+        for (std::size_t i = 0; i < c_.size(); ++i) r[2 * i] = K_->mul(c_[i], c_[i]);
+        return Poly(*K_, std::move(r));
     }
 
     Poly mul_school(const Poly& o) const {
