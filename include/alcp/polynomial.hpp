@@ -3233,6 +3233,9 @@ private:
     //     (bench/results/fase7/calibra_hgcd.txt).  Con p < 2^16 sin NTT (F_101)
     //     sigue ganando desde 768 (1,06x; 1,10x a 1000): no cambia.
     //   * Fp con GMP: 384 / 128.   * F_q: 384 / 192.   * FpN2 (fase 7): 4096 / 768.
+    //     (Fase 10: los de gcd de estos cuerpos se recalibraron con el Euclides
+    //     en sitio; ver cada rama más abajo.)
+    static constexpr std::size_t kHgcdNunca = std::size_t(1) << 30;  // umbral que ningún grado alcanza
     static std::size_t umbral_hgcd(const Field& K, bool ext) {
 #ifdef ALCP_HGCD_UMBRAL
         (void)K; (void)ext;
@@ -3286,17 +3289,42 @@ private:
             if (bits <= 20) return 12288;
             return 24576;
         } else if constexpr (std::is_same_v<Elem, BigInt>) {
+            // Fase 10 (gcd): con el Euclides en sitio, un nivel de half-GCD
+            // gana desde 640 (bench/calibra_hgcd_nivel.cpp -DOTROS_CUERPOS,
+            // clásico / un nivel; p de 30, 127 y 255 bits): 384 0,76x; 512
+            // 0,82x; 640 1,01-1,07x; 768 1,08-1,14x; 1024 1,2x; 2048 1,7-1,8x.
             (void)K;
-            return ext ? 128 : 384;
+            return ext ? 128 : 640;
         } else if constexpr (std::is_same_v<Field, FpN2>) {
             // Fase 7 (F_(2^127-1), con carga, half-GCD forzado frente al
             // clásico): gcd no gana hasta 2048 (44,9 frente a 48,8 ms);
             // gcd_ext gana desde 768 (19,8 frente a 15,9 ms; 2048: 2,0x).
+            // Fase 10 (gcd, F_(2^127-1), en serie): 1024 0,74x; 2048 1,01x;
+            // 3072 1,28x; 4096 1,43x; 8192 1,97x; 16384 2,5x.
             (void)K;
-            return ext ? 768 : 4096;
+            return ext ? 768 : 2048;
         } else {
-            (void)K;
-            return ext ? 192 : 384;
+            if (ext) {
+                (void)K;
+                return 192;
+            }
+            // Fase 10 (gcd), mismo barrido:
+            //   FqTab: el half-GCD no gana en ningún grado medido (F_256 y
+            //     F_(7^4), de 256 a 16384: 0,22-0,67x, salvo F_256 en 8192,
+            //     0,99x).  Con el umbral anterior, 384, gcd era unas 3 veces
+            //     más lento que el clásico desde ese grado.  No se usa.
+            //   Fq64 con p pequeño (F_9): 384 1,05x; 512 1,16x; 1024 1,7x.
+            //   Fq64 con p grande (F_((2^61-1)^2)): 768 0,96x; 1024 1,07x;
+            //     2048 1,5x.   FqSwar (F_(3^30)): 256 0,93x; 384 1,17x.
+            if constexpr (kRepresentaFq64) {
+                (void)K;
+                return kHgcdNunca;
+            } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
+                (void)K;
+                return 384;
+            } else {
+                return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 ? 384 : 1024;
+            }
         }
     }
 
