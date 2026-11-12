@@ -43,6 +43,7 @@ Trabajo sobre el port C++ y el binding pybind11. Las prácticas originales de `p
 | Fase 6 | Newton con producto medio y transformadas precalculadas, F_p con p pequeño (acumulador de 64 bits, Kronecker sin divisiones), DDF sin `pow_mod` repetido y conversiones directas en el binding: suite 1,17x sobre la fase 5 (con batería); binding 4-11x en conversiones | [docs/optimizacion/fase6.md](docs/optimizacion/fase6.md) |
 | Fase 7 | Half-GCD V3e, F_p con p de 64-128 bits sin GMP (`FpN<2>`), NTT radix 4 con AVX2 y extensiones pequeñas con tablas o empaquetadas: suite 1,72x sobre la fase 6; F_(2^8) 45x, F_(2^127−1) 3,6x | [docs/optimizacion/fase7.md](docs/optimizacion/fase7.md) |
 | Fase 8 | Reducer por tabla vectorizada, Euclides con AVX2 y FqSwar con NTT: suite 1,076x sobre la fase 7; alcp supera a FLINT en todos los escenarios de la comparativa salvo `factor` de grado 40 en F_101 | [docs/optimizacion/fase8.md](docs/optimizacion/fase8.md) |
+| Fase 9 | Potencias modulares (x^k de izquierda a derecha, ventana deslizante), Euclides sin inversión, factorización de igual grado con norma por Frobenius y umbrales del half-GCD: suite 1,064x sobre la fase 8, con `pow_mod` 1,52x, `factor` 1,40x e `is_irreducible` 1,29x; `factor` en F_(2^127−1) 2,5x | [docs/optimizacion/fase9.md](docs/optimizacion/fase9.md) |
 
 ### Uso rápido
 
