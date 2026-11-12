@@ -1688,6 +1688,11 @@ public:
             return a.is_zero() ? a : a.monic();
         }
         while (!b.is_zero()) {
+            if constexpr (LazyAccumulation<Field>) {
+                // Fase 10: por debajo del umbral ya no habrá más half-GCD (los
+                // grados solo bajan): el resto, con el Euclides en sitio.
+                if (std::max(a.degree(), b.degree()) < umbral) return gcd_classic(std::move(a), std::move(b));
+            }
             if (a.degree() > b.degree() && a.degree() >= umbral) {
                 const Mat2 R = hgcd(a, b);
                 aplicar(R, a, b);
@@ -1704,13 +1709,150 @@ public:
     // en sitio sobre palabras (mismos cocientes; ver namespace euclides).
     static Poly gcd_classic(Poly a, Poly b) {
         a.require_same_field(b);
-        if constexpr (fft::NativeWordField<Field>) return gcd_classic_w(std::move(a), std::move(b));
-        while (!b.is_zero()) {
-            Poly r = a % b;
-            a = std::move(b);
-            b = std::move(r);
+        if constexpr (fft::NativeWordField<Field>) {
+            return gcd_classic_w(std::move(a), std::move(b));
+        } else if constexpr (LazyAccumulation<Field>) {
+            // Fase 10: en sitio y, con divisor pequeño, sin inversión.
+            return gcd_classic_perezoso(std::move(a), std::move(b));
+        } else {
+            while (!b.is_zero()) {
+                Poly r = a % b;
+                a = std::move(b);
+                b = std::move(r);
+            }
+            return a.is_zero() ? a : a.monic();
         }
-        return a.is_zero() ? a : a.monic();
+    }
+
+    // ---- Euclides en sitio para cuerpos con acumulación perezosa (fase 10) ----
+    // El mcd de los cuerpos que no son Fp64 (FpN2, Fp con GMP, F_q, FqTab,
+    // FqSwar) hacía cada paso con polinomios: a % b reserva acumuladores,
+    // cociente y resto e invierte el coeficiente principal de b (un mpz_invert
+    // en FpN2 y Fp, un Euclides extendido de polinomios en F_q).  Aquí los dos
+    // restos viven en dos vectores que se intercambian y, con cociente de grado
+    // 1 (da = db + 1, el caso típico), cada paso es una pasada con un solo
+    // acumulador:
+    //   * sin inversión, si db <= sin_inv_max: l²·(a mod b) con l = lc(b),
+    //         a[j] <- l²·a[j] + c1·b[j-1] + c0·b[j],
+    //     c1 = -l·a_n, c0 = a_n·b_{m-1} - l·a_{n-1} (como euclides::resto_sin_inv
+    //     en Fp64): tres productos y una reducción por coeficiente;
+    //   * exacto, si no: con inv = lc(b)^{-1}, c1 = -a_n·inv y
+    //     c0 = -(a_{n-1} + c1·b_{m-1})·inv, a[j] <- a[j] + c1·b[j-1] + c0·b[j].
+    // Los demás cocientes (raros) se hacen con a % b.  Un resto multiplicado
+    // por un escalar no nulo tiene el mismo grado, la sucesión de grados es la
+    // misma y el .monic() final quita el escalar: el mcd mónico es idéntico.
+    // No usa productos de polinomios ni el generador aleatorio.
+    //
+    // Medido (bench/calibra_mcd_sitio.cpp, Zen 3; mcd de grados n y n - 1,
+    // antes / paso exacto en sitio / paso sin inversión):
+    //   F_(2^127-1) (FpN2): n = 8 1,14x / 2,6x; 32 1,2x / 2,5x; 128 1,25x /
+    //     1,6x; 256 1,2x / 1,26x; 400 1,10x / 1,06x.
+    //   255 bits (Fp GMP):  8 1,3x / 1,9x; 32 1,5x / 1,9x; 128 1,55x / 1,6x;
+    //     300 1,57x / 1,52x.   F_998244353 (Fp GMP): 16 2,0x / 2,05x; 64 2,5x
+    //     / 2,4x; 150 2,3x / 2,15x.
+    //   F_((2^61-1)^2):     8 1,3x / 1,7x; 32 1,4x / 1,6x; 150 1,44x / 1,43x.
+    //   F_256 (FqTab):      8 2,0x / 2,2x; 32 1,9x / 2,1x; 128 1,1x / 1,2x;
+    //     256 0,90x / 0,97x (ahí el bucle de antes es mejor).
+    //   F_(3^30) (FqSwar):  8 1,08x / 1,28x; 16 1,07x / 1,12x; 32 1,08x / 1,03x.
+    // De ahí los parámetros: hasta qué grado del divisor conviene el paso sin
+    // inversión (la mitad del grado en que los dos mcd completos se igualan) y
+    // si el paso exacto en sitio gana al bucle de antes (en FqTab no: con el
+    // divisor por encima del límite se sigue con a % b).
+    struct ParamEuclides {
+        std::size_t sin_inv_max;  // grado máximo del divisor para el paso sin inversión
+        bool exacto_en_sitio;     // ¿paso exacto en sitio por encima de ese grado?
+    };
+    static ParamEuclides param_euclides(const Field& K) {
+#ifdef ALCP_MCD_SININV_MAX
+        (void)K;
+        return {ALCP_MCD_SININV_MAX, true};  // solo para calibrar
+#else
+        if constexpr (std::is_same_v<Field, FpN2>) {
+            (void)K;
+            return {160, true};
+        } else if constexpr (std::is_same_v<Elem, BigInt>) {
+            // La inversión (mpz_invert) crece con el tamaño de p más deprisa
+            // que el producto extra: 30 bits, se igualan en n ≈ 50; 255, en ≈ 250.
+            return {std::max<std::size_t>(8, mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) / 2), true};
+        } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
+            (void)K;
+            return {16, true};  // FqSwar
+        } else if constexpr (kRepresentaFq64) {
+            (void)K;
+            return {64, false};  // FqTab
+        } else {
+            (void)K;
+            return {64, true};  // Fq y Fq64
+        }
+#endif
+    }
+
+    static Poly gcd_classic_perezoso(Poly a, Poly b)
+        requires LazyAccumulation<Field>
+    {
+        const Field& K = a.field();
+        const ParamEuclides par = param_euclides(K);
+        if (!par.exacto_en_sitio) {
+            // Mientras el divisor sea mayor que el límite, el bucle de siempre.
+            while (!b.is_zero() && static_cast<std::size_t>(b.degree()) > par.sin_inv_max) {
+                Poly r = a % b;
+                a = std::move(b);
+                b = std::move(r);
+            }
+        }
+        if (b.is_zero()) return a.is_zero() ? a : a.monic();
+        std::vector<Elem> A = std::move(a.c_), B = std::move(b.c_);
+        int da = static_cast<int>(A.size()) - 1, db = static_cast<int>(B.size()) - 1;
+        typename Field::Acc s;
+        while (db >= 0) {
+            if (da == db + 1 && db >= 1) {
+                const std::size_t m = static_cast<std::size_t>(db);
+                if (m <= par.sin_inv_max) {
+                    const Elem l2 = K.mul(B[m], B[m]);
+                    const Elem c1 = K.neg(K.mul(B[m], A[m + 1]));
+                    const Elem c0 = K.sub(K.mul(A[m + 1], B[m - 1]), K.mul(B[m], A[m]));
+                    detail::con_acc_fma(K, [&](auto fma) {
+                        for (std::size_t j = m; j-- > 0;) {
+                            K.acc_clear(s);
+                            fma(s, l2, A[j]);
+                            if (j > 0) fma(s, c1, B[j - 1]);
+                            fma(s, c0, B[j]);
+                            A[j] = K.acc_reduce(s);
+                        }
+                    });
+                } else {
+                    const Elem inv = K.inv(B[m]);
+                    const Elem c1 = K.neg(K.mul(A[m + 1], inv));
+                    const Elem c0 = K.neg(K.mul(K.add(A[m], K.mul(c1, B[m - 1])), inv));
+                    detail::con_acc_fma(K, [&](auto fma) {
+                        for (std::size_t j = m; j-- > 0;) {
+                            K.acc_set(s, A[j]);
+                            if (j > 0) fma(s, c1, B[j - 1]);
+                            fma(s, c0, B[j]);
+                            A[j] = K.acc_reduce(s);
+                        }
+                    });
+                }
+                // Nuevo grado del resto (los coeficientes de grado >= db de A ya
+                // no se leen: el grado se lleva aparte).
+                int d = db - 1;
+                while (d >= 0 && K.is_zero(A[static_cast<std::size_t>(d)])) --d;
+                std::swap(A, B);
+                da = db;
+                db = d;
+            } else {
+                // Otro cociente (o da < db): el paso de siempre, a % b.
+                const Poly PA(K, std::vector<Elem>(A.begin(), A.begin() + (da + 1)));
+                const Poly PB(K, std::vector<Elem>(B.begin(), B.begin() + (db + 1)));
+                Poly r = PA % PB;
+                A = std::move(B);
+                da = db;
+                B = std::move(r.c_);
+                db = static_cast<int>(B.size()) - 1;
+            }
+        }
+        A.resize(static_cast<std::size_t>(da) + 1);
+        return Poly(K, std::move(A)).monic();
     }
 
     struct ExtGcd { Poly g, x, y; };  // g = x*a + y*b, g monic
