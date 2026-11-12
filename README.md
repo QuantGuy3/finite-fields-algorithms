@@ -44,6 +44,7 @@ Trabajo sobre el port C++ y el binding pybind11. Las prácticas originales de `p
 | Fase 7 | Half-GCD V3e, F_p con p de 64-128 bits sin GMP (`FpN<2>`), NTT radix 4 con AVX2 y extensiones pequeñas con tablas o empaquetadas: suite 1,72x sobre la fase 6; F_(2^8) 45x, F_(2^127−1) 3,6x | [docs/optimizacion/fase7.md](docs/optimizacion/fase7.md) |
 | Fase 8 | Reducer por tabla vectorizada, Euclides con AVX2 y FqSwar con NTT: suite 1,076x sobre la fase 7; alcp supera a FLINT en todos los escenarios de la comparativa salvo `factor` de grado 40 en F_101 | [docs/optimizacion/fase8.md](docs/optimizacion/fase8.md) |
 | Fase 9 | Potencias modulares (x^k de izquierda a derecha, ventana deslizante), Euclides sin inversión, factorización de igual grado con norma por Frobenius y umbrales del half-GCD: suite 1,064x sobre la fase 8, con `pow_mod` 1,52x, `factor` 1,40x e `is_irreducible` 1,29x; `factor` en F_(2^127−1) 2,5x | [docs/optimizacion/fase9.md](docs/optimizacion/fase9.md) |
+| Fase 10 (rama `feature/mulmod-fusionado`) | Producto modular fusionado para módulos pequeños y Euclides en sitio en los cuerpos que no son `Fp64`: `factor` 1,4-2,1x e `is_irreducible` 1,4-1,8x con primos de 61 a 255 bits; `gcd` 1,6x con GMP | [docs/optimizacion/fase10.md](docs/optimizacion/fase10.md) |
 
 ### Uso rápido
 
