@@ -12,7 +12,7 @@ expone como `alcp_native.__version__`, y el paquete `alcp` declara la misma.
 
 ## [Sin publicar]
 
-Fase 9, en la rama `feature/pow-x-mod` (pendiente de integrar en `develop`). Informe en
+Fase 9, integrada en `develop` desde `feature/pow-x-mod`; aún sin versión. Informe en
 `docs/optimizacion/fase9.md`. No cambia la API ni los resultados: son los mismos bit a bit y
 el generador aleatorio se consume igual.
 
