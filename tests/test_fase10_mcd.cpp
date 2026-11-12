@@ -104,15 +104,16 @@ int main() {
         const std::vector<int> g{1, 2, 3, 8, 17, 64, 159, 160, 161, 162, 200, 330};
         test_mcd(n127, g, 120, "mcd F_(2^127-1) (FpN2)");
         test_mcd(ngold, {1, 2, 5, 33, 160, 162, 200}, 120, "mcd F_(2^64-2^32+1) (FpN2)");
+        test_mcd(n127, {2047, 2048, 2049}, 0, "mcd F_(2^127-1) (FpN2), umbral de half-GCD");
     }
-    {  // Fp con GMP: límite = bits / 2 (15 con 30 bits, 127 con 255; mínimo 8); half-GCD desde 384.
+    {  // Fp con GMP: límite = bits / 2 (15 con 30 bits, 127 con 255; mínimo 8); half-GCD desde 640.
         const Fp g2(BigInt(2)), g101(BigInt(101)), gntt(BigInt(998244353)), g256(p256);
         test_mcd(g2, {1, 2, 7, 8, 9, 10, 40, 100}, 100, "mcd F_2 (Fp GMP)");
         test_mcd(g101, {1, 2, 7, 8, 9, 10, 40, 200}, 100, "mcd F_101 (Fp GMP)");
-        test_mcd(gntt, {1, 2, 14, 15, 16, 17, 40, 130, 383, 384, 385, 420}, 130, "mcd F_998244353 (Fp GMP)");
-        test_mcd(g256, {1, 2, 3, 16, 126, 127, 128, 129, 150, 390}, 60, "mcd primo de 255 bits (Fp GMP)");
+        test_mcd(gntt, {1, 2, 14, 15, 16, 17, 40, 130, 384, 639, 640, 641, 700}, 130, "mcd F_998244353 (Fp GMP)");
+        test_mcd(g256, {1, 2, 3, 16, 126, 127, 128, 129, 150, 390, 640, 645}, 60, "mcd primo de 255 bits (Fp GMP)");
     }
-    {  // Fq y Fq64: límite 64; half-GCD desde 384.
+    {  // Fq y Fq64: límite 64; half-GCD desde 384 (p pequeño) o 1024 (p grande).
         const Fq64 w4(Fp64(BigInt(2)), std::vector<BigInt>{1, 1, 1});
         const Fq64 w9(Fp64(BigInt(3)), std::vector<BigInt>{1, 0, 1});
         const Fq64 wm61(Fp64(m61), std::vector<BigInt>{1, 0, 1});
@@ -121,12 +122,14 @@ int main() {
         test_mcd(w9, g, 70, "mcd F_9 (Fq64)");
         test_mcd(wm61, g, 70, "mcd F_((2^61-1)^2) (Fq64)");
         test_mcd(w9, {383, 384, 390}, 0, "mcd F_9 (Fq64), umbral de half-GCD");
+        test_mcd(wm61, {1023, 1024, 1030}, 0, "mcd F_((2^61-1)^2) (Fq64), umbral de half-GCD");
         const Fq g9(Fp(BigInt(3)), std::vector<BigInt>{1, 0, 1});
         test_mcd(g9, {1, 2, 5, 33, 64, 66}, 40, "mcd F_9 (Fq GMP)");
     }
-    {  // FqTab: en sitio solo con divisor de grado <= 64.  FqSwar: sin inversión hasta 16.
+    {  // FqTab: en sitio solo con divisor de grado <= 64, y sin half-GCD en gcd (antes, desde 384).
+       // FqSwar: sin inversión hasta 16.
         const FqTab t256(BigInt(256)), t2187(BigInt(3), 7), t2401(BigInt(7), 4);
-        const std::vector<int> g{1, 2, 3, 9, 33, 63, 64, 65, 66, 67, 130, 300, 390};
+        const std::vector<int> g{1, 2, 3, 9, 33, 63, 64, 65, 66, 67, 130, 300, 390, 500};
         test_mcd(t256, g, 130, "mcd F_256 (FqTab)");
         test_mcd(t2187, g, 130, "mcd F_(3^7) (FqTab)");
         test_mcd(t2401, {1, 2, 5, 64, 66, 130}, 130, "mcd F_(7^4) (FqTab)");
