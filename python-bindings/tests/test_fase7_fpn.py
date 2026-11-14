@@ -36,7 +36,7 @@ class Indice:
 def test_rango_y_backend(p):
     assert al.is_prime(p)
     assert al.Fp(p).backend == "u128" and al.Fp(p, backend="gmp").backend == "gmp"
-    assert al.Fp(2**62 - 57).backend == "u64" and al.Fp(2**128 + 51).backend == "gmp"
+    assert al.Fp(2**62 - 57).backend == "u64" and al.Fp(2**128 + 51).backend == "u192"  # fase 11: FpN<3>
     assert al.Fq(p, [1, 1]).backend == "gmp"  # Fq no tiene backend de dos palabras
 
 
