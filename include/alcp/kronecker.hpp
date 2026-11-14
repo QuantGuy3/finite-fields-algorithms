@@ -134,6 +134,13 @@ inline Limbs como_limbs(std::uint64_t x) { return {nullptr, x ? 1u : 0u, x}; }
 inline Limbs como_limbs(const alcp::detail::Palabras2& x) {
     return {reinterpret_cast<const limb*>(x.w), x.w[1] ? 2u : (x.w[0] ? 1u : 0u), 0};
 }
+// Fase 11: elemento de FpN<N> con N >= 3 (N palabras contiguas).
+template <std::size_t N>
+inline Limbs como_limbs(const alcp::detail::PalabrasN<N>& x) {
+    std::size_t n = N;
+    while (n > 0 && x.w[n - 1] == 0) --n;
+    return {reinterpret_cast<const limb*>(x.w), n, 0};
+}
 
 }  // namespace detail
 

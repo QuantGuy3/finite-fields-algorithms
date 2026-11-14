@@ -31,6 +31,17 @@
 
 namespace alcp {
 
+namespace fft {
+// Fase 11: ¿son las operaciones con un elemento de tipo Elem tan baratas
+// (decenas de nanosegundos, sin reservar memoria) que repartir pocas mariposas
+// entre hilos cuesta más que hacerlas?  Lo declara cada cuerpo especializando
+// la variable (fpn.hpp lo hace para los elementos de FpN); fft.hpp lo usa para
+// el tamaño mínimo de bloque por hilo de la transformada genérica.  No cambia
+// ningún resultado: el reparto entre hilos no afecta a los valores.
+template <class Elem>
+inline constexpr bool elem_barato = false;
+}  // namespace fft
+
 // Copia en palabras de máquina de los MISMOS twiddles, para F_p con p < 2^62
 // (ver fft.hpp, «NTT en palabras de máquina»).  p == 0 significa «no
 // disponible».  Los twiddles de todas las etapas (incluida la última) van
