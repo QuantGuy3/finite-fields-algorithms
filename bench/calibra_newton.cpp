@@ -52,7 +52,11 @@ void calibrar(const Field& K, const char* nombre) {
                 "esc/new", "esc/red");
     // Tablas FFT construidas (si el cuerpo admite FFT).
     (void)(P::random(K, 300) * P::random(K, 300));
+#ifdef SOLO_FPN  // rejilla más fina alrededor de los umbrales de FpN<3> y FpN<4>
+    for (int n : {128, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536}) {
+#else
     for (int n : {32, 64, 96, 128, 192, 256, 384, 512, 1024, 2048}) {
+#endif
         std::vector<P> gs, fs;
         for (int i = 0; i < 16; ++i) {
             gs.push_back(P::random(K, n));
@@ -73,6 +77,12 @@ void calibrar(const Field& K, const char* nombre) {
 
 int main() {
     set_seed(1);
+#ifdef SOLO_FPN  // -DSOLO_FPN: solo FpN<4> y FpN<3> (fase 11)
+    calibrar(FpN4(BigInt("52435875175126190479447740508185965837690552500527637822603658699938581184513")),
+             "FpN<4> p de 255 bits (r de BLS12-381)");
+    calibrar(FpN3((BigInt(1) << 192) - (BigInt(1) << 64) - 1), "FpN<3> p = 2^192 - 2^64 - 1");
+    return 0;
+#endif
     const std::vector<BigInt> mod_3_30{2, 0, 2, 0, 1, 0, 1, 1, 1, 1, 0, 0, 2, 1, 1, 0,
                                        2, 2, 1, 0, 1, 1, 0, 1, 0, 2, 1, 0, 1, 0, 1};
     Fp64 w101(101), wntt(998244353), wm61((BigInt(1) << 61) - 1);

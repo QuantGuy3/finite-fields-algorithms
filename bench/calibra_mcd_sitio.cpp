@@ -136,6 +136,12 @@ int main() {
     const BigInt m61 = (BigInt(1) << 61) - 1, m127 = (BigInt(1) << 127) - 1;
     const BigInt p256("52435875175126190479447740508185965837690552500527637822603658699938581184513");
     const std::vector<int> G{2, 4, 8, 16, 32, 64, 128, 256, 380}, g{2, 4, 8, 16, 32, 64, 150};
+#ifdef SOLO_FPN  // -DSOLO_FPN: solo FpN<4> y FpN<3> (fase 11)
+    calibrar(FpN4(p256), "primo de 255 bits (FpN<4>)", {2, 4, 8, 16, 32, 64, 128, 192, 256, 380, 512});
+    calibrar(FpN3((BigInt(1) << 192) - (BigInt(1) << 64) - 1), "2^192 - 2^64 - 1 (FpN<3>)",
+             {2, 4, 8, 16, 32, 64, 128, 192, 256, 380, 512});
+    return 0;
+#endif
     {
         const FpN2 K(m127);
         calibrar(K, "F_(2^127-1) (FpN2)", G);

@@ -60,6 +60,27 @@ void medir(const F& K, const char* nombre, int nmax = 1 << 30) {
     std::printf("%-26s n = %6d   clásico %10.1f us   un nivel de hgcd %10.1f us   %5.2fx\n", nombre, n, c, h, c / h);
 }
 
+// Fase 11: lo mismo para gcd_ext (half-GCD desde ALCP_HGCD_UMBRAL frente a
+// gcd_ext_classic).  Solo con -DSOLO_FPN.
+template <class F>
+void medir_ext(const F& K, const char* nombre, int nmax = 1 << 30) {
+    using P = Poly<F>;
+    const int n = ALCP_HGCD_UMBRAL;
+    if (n > nmax) return;
+    std::vector<P> as, bs;
+    for (int i = 0; i < 4; ++i) {
+        as.push_back(P::random(K, n));
+        bs.push_back(P::random(K, n - 1));
+        if (!(P::gcd_ext(as[i], bs[i]).x == P::gcd_ext_classic(as[i], bs[i]).x)) std::printf("  ¡MCD EXTENDIDO DISTINTO!\n");
+    }
+    double c = 1e300, h = 1e300;
+    for (int tanda = 0; tanda < 5; ++tanda) {
+        c = std::min(c, medir_us([&](int i) { (void)P::gcd_ext_classic(as[i], bs[i]); }));
+        h = std::min(h, medir_us([&](int i) { (void)P::gcd_ext(as[i], bs[i]); }));
+    }
+    std::printf("%-26s n = %6d   ext clásico %8.1f us   ext con hgcd %12.1f us   %5.2fx\n", nombre, n, c, h, c / h);
+}
+
 int main() {
     set_seed(20261111);
 #ifndef OTROS_CUERPOS
@@ -75,6 +96,16 @@ int main() {
 #else
     const BigInt m61 = (BigInt(1) << 61) - 1, m127 = (BigInt(1) << 127) - 1;
     const BigInt p256("52435875175126190479447740508185965837690552500527637822603658699938581184513");
+#ifdef SOLO_FPN  // -DSOLO_FPN: solo FpN<4> y FpN<3> (fase 11)
+    const BigInt p192 = (BigInt(1) << 192) - (BigInt(1) << 64) - 1;
+#ifndef SOLO_EXT
+    medir(FpN4(p256), "255 bits (FpN<4>)");
+    medir(FpN3(p192), "2^192 - 2^64 - 1 (FpN<3>)");
+#endif
+    medir_ext(FpN4(p256), "255 bits (FpN<4>)", 2048);
+    medir_ext(FpN3(p192), "2^192 - 2^64 - 1 (FpN<3>)", 2048);
+    return 0;
+#endif
     medir(FpN2(m127), "F_(2^127-1) (FpN2)");
     medir(Fp(BigInt(998244353)), "F_998244353 (Fp GMP)", 2048);
     medir(Fp(m127), "F_(2^127-1) (Fp GMP)", 2048);
