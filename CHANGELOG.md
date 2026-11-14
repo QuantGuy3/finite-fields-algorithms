@@ -26,7 +26,7 @@ el generador aleatorio se consume igual.
   de 30 bits) y umbrales del half-GCD recalibrados (antes `gcd` era hasta 2 veces más lento
   que el Euclides clásico entre grado 1800 y 8000 con NTT, y entre 768 y 4096 en F_101).
 - **Suite de 128 escenarios:** 1,064x sobre la versión 1.0.0, con los checksums iguales.
-- **Fase 10** (rama `feature/mulmod-fusionado`, pendiente de integrar; informe en
+- **Fase 10** (integrada en `develop` desde `feature/mulmod-fusionado`; informe en
   `docs/optimizacion/fase10.md`): producto modular fusionado para módulos de grado ≤ 32
   (`Reducer::mulmod`) y Euclides en sitio y sin inversión en FpN2, Fp con GMP, Fq, FqTab y
   FqSwar. `factor` 1,4-2,1x e `is_irreducible` 1,4-1,8x con primos de 61 a 255 bits; `gcd`
