@@ -928,7 +928,7 @@ public:
     // FpN2 (dos palabras, producto de ~10 ns) se trata como una palabra.
     static constexpr std::size_t kParKaratsubaMin =
         std::is_same_v<Elem, BigInt> ? 256
-                                     : ((std::is_arithmetic_v<Elem> || std::is_same_v<Field, FpN2>) ? 1024 : 64);
+                                     : ((std::is_arithmetic_v<Elem> || detail::es_fpn_v<Field>) ? 1024 : 64);
     // Fase 8 (revisión de la fase 7): FqTab (elemento de una palabra con tablas
     // de logaritmos) heredaba el 1024 de Fp64.  Con p impar la suma es un
     // logaritmo de Zech (varias lecturas de tabla) y cada producto de Karatsuba
@@ -1088,7 +1088,7 @@ public:
             if (use_fft && !old_fft && K_->fft_cache_.empty()) use_fft = false;
             // (Se construyen las tablas, que piden la raíz: así la caché deja
             // de estar vacía y los productos siguientes pueden usar la FFT.)
-            if constexpr (std::is_same_v<Field, FpN2>) {
+            if constexpr (detail::es_fpn_v<Field>) {
                 // Fase 7: FpN2 nunca prefiere la FFT, pero debe pedir la raíz
                 // EXACTAMENTE cuando la pediría Poly<Fp> con el mismo p (mismo
                 // generador que Fp): ver pide_raiz_como_fp.
@@ -1116,7 +1116,7 @@ public:
                 // Fase 7 (revisión de FpN2): convolve de Fp y Fp64 pide siempre
                 // las tablas (y la raíz, con el generador), también con
                 // longitud 1; el camino genérico de FpN2 no lo hacía con n <= 1.
-                if constexpr (std::is_same_v<Field, FpN2>) (void)fft::tables(*K_, fft::ceil_log2(na + nb - 1));
+                if constexpr (detail::es_fpn_v<Field>) (void)fft::tables(*K_, fft::ceil_log2(na + nb - 1));
                 return Poly(*K_, fft::convolve(*K_, c_, o.c_));
             }
             case MulAlgo::Karatsuba: return mul_karatsuba(o);
@@ -1767,9 +1767,12 @@ public:
         (void)K;
         return {ALCP_MCD_SININV_MAX, true};  // solo para calibrar
 #else
-        if constexpr (std::is_same_v<Field, FpN2>) {
+        if constexpr (detail::es_fpn_v<Field>) {
             (void)K;
-            return {160, true};
+            // Fase 11, FpN<3> y FpN<4> (calibra_mcd_sitio.cpp -DSOLO_FPN): con
+            // la reducción única de la forma de Montgomery el paso sin
+            // inversión aguanta más; se iguala con el exacto en n ≈ 450-500.
+            return {detail::palabras_fpn_v<Field> >= 3 ? std::size_t(224) : std::size_t(160), true};
         } else if constexpr (std::is_same_v<Elem, BigInt>) {
             // La inversión (mpz_invert) crece con el tamaño de p más deprisa
             // que el producto extra: 30 bits, se igualan en n ≈ 50; 255, en ≈ 250.
@@ -2996,11 +2999,19 @@ public:
     // término independiente con operator< de Elem (BigInt en F_p; en F_q,
     // std::vector<BigInt>, comparación lexicográfica de sus coordenadas).
     // Es un orden estricto débil; no comprueba el cuerpo.
+    // Fase 11: un cuerpo cuyo Elem no guarda el representante canónico
+    // (FpN<3> y FpN<4>, en forma de Montgomery) da el orden con K.menor(a, b),
+    // que compara los representantes; el resultado es el mismo orden.
     static bool canonical_less(const Poly& a, const Poly& b) {
         if (a.degree() != b.degree()) return a.degree() < b.degree();
         for (std::size_t i = a.c_.size(); i-- > 0; ) {
-            if (a.c_[i] < b.c_[i]) return true;
-            if (b.c_[i] < a.c_[i]) return false;
+            if constexpr (requires(const Field& K, const Elem& x) { { K.menor(x, x) } -> std::convertible_to<bool>; }) {
+                if (a.K_->menor(a.c_[i], b.c_[i])) return true;
+                if (a.K_->menor(b.c_[i], a.c_[i])) return false;
+            } else {
+                if (a.c_[i] < b.c_[i]) return true;
+                if (b.c_[i] < a.c_[i]) return false;
+            }
         }
         return false;
     }
@@ -3074,7 +3085,7 @@ private:
     //     regla «original» de mul sigue construyendo las tablas cuando toca,
     //     así que el generador se consume igual.
     static bool prefer_fft(const Field& K, std::size_t small, std::size_t large, std::size_t L) {
-        if constexpr (std::is_same_v<Field, FpN2>) {
+        if constexpr (detail::es_fpn_v<Field>) {
             (void)K; (void)small; (void)large; (void)L;
             return false;
         } else if constexpr (fft::NativeWordField<Field>) {
@@ -3295,12 +3306,16 @@ private:
             // 0,82x; 640 1,01-1,07x; 768 1,08-1,14x; 1024 1,2x; 2048 1,7-1,8x.
             (void)K;
             return ext ? 128 : 640;
-        } else if constexpr (std::is_same_v<Field, FpN2>) {
+        } else if constexpr (detail::es_fpn_v<Field>) {
             // Fase 7 (F_(2^127-1), con carga, half-GCD forzado frente al
             // clásico): gcd no gana hasta 2048 (44,9 frente a 48,8 ms);
             // gcd_ext gana desde 768 (19,8 frente a 15,9 ms; 2048: 2,0x).
             // Fase 10 (gcd, F_(2^127-1), en serie): 1024 0,74x; 2048 1,01x;
             // 3072 1,28x; 4096 1,43x; 8192 1,97x; 16384 2,5x.
+            // Fase 11, FpN<3> y FpN<4> (calibra_hgcd_nivel.cpp -DOTROS_CUERPOS
+            // -DSOLO_FPN, p de 192 y 255 bits): los mismos umbrales valen.
+            // gcd: 1024 0,74-0,80x; 2048 1,03-1,13x; 4096 1,47-1,57x.
+            // gcd_ext: 512 0,95-0,96x; 1024 1,06-1,08x; 2048 1,24-1,25x.
             (void)K;
             return ext ? 768 : 2048;
         } else {
@@ -3638,9 +3653,16 @@ private:
             return small >= 8;
         }
         if (small < 32) return false;
-        if constexpr (std::is_same_v<Field, FpN2>) {
+        if constexpr (detail::es_fpn_v<Field>) {
             (void)K; (void)can_fft;
-            return small >= 128;
+#ifdef ALCP_FPN_KRON
+            return small >= ALCP_FPN_KRON;  // solo para calibrar
+#else
+            // FpN2 (fase 7): 128.  Fase 11 (bench/calibra_fpn.cpp, Karatsuba
+            // frente a Kronecker): FpN<3>, 64 0,79x; 96 0,87x; 128 0,96x; se
+            // deja en 128.  FpN<4>: 64 0,93x; 96 1,09x; 128 1,24x: desde 96.
+            return small >= (detail::palabras_fpn_v<Field> == 4 ? 96 : 128);
+#endif
         } else if constexpr (ks::Extension<Field> || kRepresentaFq64) {
             // Fase 7: FqTab elige «Kronecker» en los mismos casos que Fq64, y
             // por tanto tampoco la FFT: si no, en un cuerpo con FFT (p. ej.
@@ -3704,11 +3726,17 @@ private:
             else umbral = amortizado ? 512 : 1792;
         } else if constexpr (std::is_same_v<Elem, BigInt>) {
             umbral = amortizado ? 96 : 256;
-        } else if constexpr (std::is_same_v<Field, FpN2>) {
+        } else if constexpr (detail::es_fpn_v<Field>) {
             // Fase 7 (F_(2^127-1), con carga, productos de Kronecker):
             // amortizada gana desde ~384 (512: 0,57 frente a 0,81 ms de la
             // escolar); aislada desde 1024 (2,7 frente a 3,2 ms).
-            umbral = amortizado ? 384 : 1024;
+            // Fase 11, FpN<3> y FpN<4> (bench/calibra_newton.cpp -DSOLO_FPN,
+            // p de 192 y 255 bits, escolar / Newton): amortizada, empate a
+            // 256 y 1,19-1,33x a 320, así que desde 288; aislada, FpN<4>
+            // 0,91x a 512 y 1,09x a 640, y FpN<3> 0,90x a 640 y 1,08x a 768.
+            if (detail::palabras_fpn_v<Field> == 4) umbral = amortizado ? 288 : 640;
+            else if (detail::palabras_fpn_v<Field> == 3) umbral = amortizado ? 288 : 768;
+            else umbral = amortizado ? 384 : 1024;
         } else if constexpr (requires { K.extension_degree(); }) {
             const std::size_t e = std::max<std::size_t>(1, K.extension_degree());
             if (bits <= 32) umbral = amortizado ? std::max<std::size_t>(32, 192 / e) : std::max<std::size_t>(64, 1024 / e);
