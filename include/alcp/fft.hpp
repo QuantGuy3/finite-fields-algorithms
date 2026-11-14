@@ -969,9 +969,15 @@ namespace detail {
 // Con elementos de F_q sobre Fp64 (vector de palabras) cada operación es
 // barata y está dominada por la reserva de memoria del vector resultado, que
 // escala mal con muchos hilos: se usa el mismo bloque que con BigInt.
+// Fase 11: con elementos baratos (FpN: una mariposa son ~35 ns) el bloque de
+// 32 creaba 16 hilos por etapa para 9 µs de trabajo cada uno, y el producto
+// con FFT de FpN<4> iba 2,2 veces más lento que el de Fp con su NTT
+// multi-limb.  Con 8192 una etapa solo se reparte si cada hilo recibe unos
+// 300 µs de trabajo.
 template <class Elem>
 inline constexpr std::size_t kParChunk =
-    (std::is_same_v<Elem, BigInt> || std::is_same_v<Elem, std::vector<std::uint64_t>>) ? 1024 : 32;
+    elem_barato<Elem> ? 8192
+                      : ((std::is_same_v<Elem, BigInt> || std::is_same_v<Elem, std::vector<std::uint64_t>>) ? 1024 : 32);
 
 template <class Field>
 void butterflies(const Field& K, typename Field::Elem* a, std::size_t n,
@@ -982,15 +988,25 @@ void butterflies(const Field& K, typename Field::Elem* a, std::size_t n,
         const std::size_t half = len >> 1;
         const Elem* tw = (len == n) ? last.data() : st.data() + (half - 1);
         // Mariposas b en [lo, hi) de esta etapa: bloque i = (b / half)·len,
-        // posición j = b % half.
+        // posición j = b % half.  Fase 11: el cociente y el resto se calculan
+        // una vez por tramo y después se avanza con incrementos (antes, una
+        // división y un módulo por mariposa, que con elementos baratos
+        // costaban más que la propia mariposa).  Mismas operaciones y mismo
+        // orden.
         auto body = [&](std::size_t lo, std::size_t hi) {
+            std::size_t j = lo % half;
+            Elem* x = a + (lo / half) * len + j;
             for (std::size_t b = lo; b < hi; ++b) {
-                const std::size_t j = b % half;
-                Elem* x = a + (b / half) * len + j;
                 Elem* y = x + half;
                 Elem v = K.mul(tw[j], *y);
                 *y = K.sub(*x, v);
                 *x = K.add(*x, v);
+                if (++j == half) {  // fin del bloque: al principio del siguiente
+                    j = 0;
+                    x += half + 1;
+                } else {
+                    ++x;
+                }
             }
         };
         par::parallel_for(n / 2, kParChunk<Elem>, body);
@@ -1072,6 +1088,11 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 // convolve van en hilos distintos (camino en palabras / multi-limb).
 inline constexpr std::size_t kParWordMin = std::size_t(1) << 13;
 inline constexpr std::size_t kParLimbMin = std::size_t(1) << 9;
+// Fase 11: tamaño de transformada desde el que las dos transformadas directas
+// de un cuerpo de elementos baratos (FpN) van en paralelo: con 4096 puntos una
+// transformada son ~25 000 mariposas (cerca de 1 ms), muy por encima de lo que
+// cuesta crear el hilo.
+inline constexpr std::size_t kParBaratoMin = std::size_t(1) << 12;
 
 namespace detail {
 
@@ -1251,13 +1272,13 @@ std::vector<typename Field::Elem> convolve(const Field& K,
         fa.reserve(n);
         fa.assign(A.begin(), A.end());
         fa.resize(n, K.zero());
-        transform(K, fa, false);
 
         const std::size_t chunk = 2 * detail::kParChunk<Elem>;
         if (&A == &B) {
             // Cuadrado (a*a, frecuente en pow_mod y Ben-Or): la transformada
             // directa de B sería idéntica a la de A, así que se reutiliza.  Es
             // evitar trabajo redundante idéntico: mismo algoritmo, mismo resultado.
+            transform(K, fa, false);
             par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
                 for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fa[i]);
             });
@@ -1266,7 +1287,20 @@ std::vector<typename Field::Elem> convolve(const Field& K,
             fb.reserve(n);
             fb.assign(B.begin(), B.end());
             fb.resize(n, K.zero());
-            transform(K, fb, false);
+            // Fase 11: con elementos baratos (FpN) las dos transformadas
+            // directas van en hilos distintos, como en la NTT multi-limb de
+            // Fp.  Las tablas se piden antes, en este hilo y en el mismo punto
+            // en que las pediría la primera transformada (mismo consumo del
+            // generador): después los dos hilos solo las leen.
+            if (elem_barato<Elem> && n >= kParBaratoMin && par::max_threads() > 1) {
+                (void)tables(K, k);
+                auto hilo = std::async(std::launch::async, [&] { transform(K, fb, false); });
+                transform(K, fa, false);
+                hilo.get();
+            } else {
+                transform(K, fa, false);
+                transform(K, fb, false);
+            }
             par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
                 for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fb[i]);
             });
