@@ -1904,6 +1904,18 @@ public:
                     M = mul_mat(R, M);
                     if (r1.is_zero()) break;
                 }
+#ifndef ALCP_EXT_ORIGINAL
+                // Fase 12: por debajo del umbral ya no habrá más half-GCD; el
+                // resto de la sucesión se hace en sitio a partir de M, cuyas
+                // filas son los cofactores de r0 y r1.  (productos_sin_rng ya
+                // se comprobó arriba.)
+                if constexpr (LazyAccumulation<Field>) {
+                    const int g0 = r0.degree(), g1 = r1.degree();  // antes de mover los vectores
+                    if (std::max(g0, g1) < umbral && param_euclides(K).exacto_en_sitio)
+                        return ext_en_sitio(K, std::move(r0.c_), g0, std::move(r1.c_), g1, std::move(M.m00.c_),
+                                            std::move(M.m10.c_), std::move(M.m01.c_), std::move(M.m11.c_));
+                }
+#endif
                 paso(r0, r1, M);
             }
         }
@@ -1912,11 +1924,193 @@ public:
         return {r0.scalar_mul(inv), M.m00.scalar_mul(inv), M.m01.scalar_mul(inv)};
     }
 
+    // ---- Euclides extendido en sitio, cuerpos perezosos (fase 12) -----------
+    // El Euclides extendido de los cuerpos que no son Fp64 seguía con
+    // polinomios: en cada paso un divmod, dos productos q·x1 y q·y1 y dos
+    // restas, cada uno con su reserva y su reducción por coeficiente (unas 3
+    // veces más lento que el mcd en sitio de la fase 10).  Aquí los restos y los
+    // cofactores viven en vectores que se van rotando y, con cociente de grado
+    // 1 (lo normal), cada coeficiente nuevo es UNA suma perezosa:
+    //     exacto:        r[j] = r0[j] - q0·r1[j] - q1·r1[j-1]
+    //     sin inversión: r[j] = l²·r0[j] - (l²q0)·r1[j] - (l²q1)·r1[j-1]
+    // y lo mismo para x e y con los mismos q0 y q1.  En el paso sin inversión
+    // (l = coeficiente principal del divisor) resto y cofactores quedan
+    // multiplicados por el mismo escalar l², y esa escala se arrastra igual en
+    // los tres: al dividir al final por el coeficiente principal del último
+    // resto salen el mismo mcd mónico y los mismos x e y que con el algoritmo
+    // original.  Con otro cociente (o si el paso es largo y el cuerpo no gana
+    // con el paso exacto en sitio, ParamEuclides) el paso se hace con
+    // polinomios, como antes.
+    //
+    // Parte de (R0, R1) con cofactores (X0, Y0) y (X1, Y1): la identidad para el
+    // Euclides clásico, o la matriz acumulada por el half-GCD para su cola.
+    // Precondición: productos_sin_rng para todos los productos del original
+    // (este código no hace los productos q·x1 de la regla Auto).
+    // Tamaño del paso (grado del divisor más coeficientes de los dos
+    // cofactores que se actualizan) hasta el que conviene el paso sin
+    // inversión.  A diferencia del mcd, aquí el trabajo de un paso no baja con
+    // el grado del divisor: lo que pierde el resto lo ganan los cofactores, y el
+    // total va de n a 2n.  El paso sin inversión cuesta un producto más por
+    // coeficiente y ahorra una inversión, así que gana mientras el paso sea
+    // corto.  Medido con bench/calibra_ext_sitio.cpp (solo paso exacto frente a
+    // solo paso sin inversión, grado n en que se igualan; el límite es ~1,5·n):
+    //   FpN2 n ≈ 220; FpN<3> ≈ 150; FpN<4> ≈ 96; Fp (GMP) de 30 bits ≈ 24, de
+    //   255 ≈ 96, de 521 ≈ 80; Fq64 ≈ 48; FqSwar ≈ 8; FqTab ≈ 300 (en FqTab el
+    //   paso exacto en sitio no gana al de polinomios: ParamEuclides).
+    static std::size_t sin_inv_ext_max(const Field& K) {
+#ifdef ALCP_EXT_SININV_MAX
+        (void)K;
+        return ALCP_EXT_SININV_MAX;  // solo para calibrar
+#else
+        if constexpr (detail::es_fpn_v<Field>) {
+            (void)K;
+            return detail::palabras_fpn_v<Field> == 2 ? 320 : (detail::palabras_fpn_v<Field> == 3 ? 224 : 144);
+        } else if constexpr (std::is_same_v<Elem, BigInt>) {
+            const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
+            return std::clamp<std::size_t>(bits / 2 + 16, 24, 144);
+        } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
+            (void)K;
+            return 12;  // FqSwar
+        } else if constexpr (kRepresentaFq64) {
+            (void)K;
+            return 448;  // FqTab
+        } else {
+            (void)K;
+            return 72;  // Fq y Fq64
+        }
+#endif
+    }
+    // ¿Usa gcd_ext_classic el camino en sitio para estos tamaños?  Siempre que
+    // el cuerpo gane con el paso exacto en sitio; si no (FqTab), solo cuando
+    // todos los pasos caben en el límite del paso sin inversión (el tamaño del
+    // paso no pasa de la suma de los tamaños de a y b).
+    static bool ext_en_sitio_conviene(const Field& K, std::size_t na, std::size_t nb) {
+        return param_euclides(K).exacto_en_sitio || na + nb <= sin_inv_ext_max(K);
+    }
+    static ExtGcd ext_en_sitio(const Field& K, std::vector<Elem> R0, int d0, std::vector<Elem> R1, int d1,
+                               std::vector<Elem> X0, std::vector<Elem> X1, std::vector<Elem> Y0, std::vector<Elem> Y1)
+        requires LazyAccumulation<Field>
+    {
+        const ParamEuclides par = param_euclides(K);
+        const std::size_t sin_inv = sin_inv_ext_max(K);
+        typename Field::Acc s;
+        std::vector<Elem> T;  // vector de trabajo: su memoria rota con la de los cofactores
+        // (x0, x1) <- (x1, e·x0 + c0·x1 + c1·x·x1), con e = *l2 o 1 si l2 es nulo.
+        auto cofactor = [&](std::vector<Elem>& x0, std::vector<Elem>& x1, const Elem* l2, const Elem& c0, const Elem& c1) {
+            const std::size_t n0 = x0.size(), n1 = x1.size();
+            const std::size_t n = std::max(n0, n1 == 0 ? std::size_t(0) : n1 + 1);
+            T.resize(n);
+            detail::con_acc_fma(K, [&](auto fma) {
+                for (std::size_t j = 0; j < n; ++j) {
+                    if (l2 == nullptr && j < n0) {
+                        K.acc_set(s, x0[j]);
+                    } else {
+                        K.acc_clear(s);
+                        if (j < n0) fma(s, *l2, x0[j]);
+                    }
+                    if (j < n1) fma(s, c0, x1[j]);
+                    if (j >= 1 && j - 1 < n1) fma(s, c1, x1[j - 1]);
+                    T[j] = K.acc_reduce(s);
+                }
+            });
+            while (!T.empty() && K.is_zero(T.back())) T.pop_back();
+            x0.swap(x1);
+            x1.swap(T);  // T se queda con la memoria del x0 antiguo
+        };
+        while (d1 >= 0) {
+            const std::size_t m = static_cast<std::size_t>(d1);
+            const bool sin = m >= 1 && m + X1.size() + Y1.size() <= sin_inv;
+            if (d0 == d1 + 1 && (par.exacto_en_sitio || sin)) {
+                Elem l2{}, c0{}, c1{};
+                if (sin) {
+                    l2 = K.mul(R1[m], R1[m]);
+                    c1 = K.neg(K.mul(R1[m], R0[m + 1]));
+                    c0 = K.sub(K.mul(R0[m + 1], R1[m - 1]), K.mul(R1[m], R0[m]));
+                    detail::con_acc_fma(K, [&](auto fma) {
+                        for (std::size_t j = m; j-- > 0;) {
+                            K.acc_clear(s);
+                            fma(s, l2, R0[j]);
+                            if (j > 0) fma(s, c1, R1[j - 1]);
+                            fma(s, c0, R1[j]);
+                            R0[j] = K.acc_reduce(s);
+                        }
+                    });
+                } else if (m >= 1) {
+                    const Elem inv = K.inv(R1[m]);
+                    c1 = K.neg(K.mul(R0[m + 1], inv));
+                    c0 = K.neg(K.mul(K.add(R0[m], K.mul(c1, R1[m - 1])), inv));
+                    detail::con_acc_fma(K, [&](auto fma) {
+                        for (std::size_t j = m; j-- > 0;) {
+                            K.acc_set(s, R0[j]);
+                            if (j > 0) fma(s, c1, R1[j - 1]);
+                            fma(s, c0, R1[j]);
+                            R0[j] = K.acc_reduce(s);
+                        }
+                    });
+                }
+                // (Con m = 0 el divisor es una constante y el resto es nulo.)
+                // Nuevo grado del resto (los coeficientes de grado >= d1 de R0
+                // ya no se leen: el grado se lleva aparte).
+                int d = d1 - 1;
+                while (d >= 0 && K.is_zero(R0[static_cast<std::size_t>(d)])) --d;
+                if (d >= 0) {
+                    cofactor(X0, X1, sin ? &l2 : nullptr, c0, c1);
+                    cofactor(Y0, Y1, sin ? &l2 : nullptr, c0, c1);
+                } else {
+                    // Último paso: los cofactores del resto nulo no se usan (el
+                    // original los calcula y los descarta); basta con rotar.
+                    X0.swap(X1);
+                    Y0.swap(Y1);
+                }
+                std::swap(R0, R1);
+                d0 = d1;
+                d1 = d;
+            } else {
+                // Otro cociente (o d0 < d1, o un cuerpo sin paso exacto en
+                // sitio): el paso de siempre, con polinomios.
+                const Poly PA(K, std::vector<Elem>(R0.begin(), R0.begin() + (d0 + 1)));
+                const Poly PB(K, std::vector<Elem>(R1.begin(), R1.begin() + (d1 + 1)));
+                auto [q, r] = PA.divmod(PB);
+                R0 = std::move(R1);
+                d0 = d1;
+                R1 = std::move(r.c_);
+                d1 = static_cast<int>(R1.size()) - 1;
+                for (auto [x0, x1] : {std::pair{&X0, &X1}, std::pair{&Y0, &Y1}}) {
+                    Poly t = Poly(K, std::move(*x0)) - q * Poly(K, *x1);
+                    *x0 = std::move(*x1);
+                    *x1 = std::move(t.c_);
+                }
+            }
+        }
+        if (d0 < 0) return {zero(K), zero(K), zero(K)};
+        R0.resize(static_cast<std::size_t>(d0) + 1);
+        const Elem inv = K.inv(R0.back());
+        return {Poly(K, std::move(R0)).scalar_mul(inv), Poly(K, std::move(X0)).scalar_mul(inv),
+                Poly(K, std::move(Y0)).scalar_mul(inv)};
+    }
+
     // Algoritmo de Euclides extendido clásico (el original).  En Fp64, desde
     // la fase 5, en sitio sobre palabras (mismos cocientes y cofactores).
+    // Fase 12: en los demás cuerpos con acumulación perezosa, en sitio
+    // (ext_en_sitio) siempre que ningún producto q·x1 del original pueda pedir
+    // la raíz de la FFT; si no (cuerpo con FFT, caché vacía y grado >= 63), el
+    // bucle original de abajo, para no alterar el consumo del generador.
     static ExtGcd gcd_ext_classic(const Poly& a, const Poly& b) {
         a.require_same_field(b);
         if constexpr (fft::NativeWordField<Field>) return gcd_ext_classic_w(a, b);
+        const Field& K = a.field();
+#ifndef ALCP_EXT_ORIGINAL  // -DALCP_EXT_ORIGINAL: solo el bucle original (calibración y tests)
+        if constexpr (LazyAccumulation<Field>) {
+            if (ext_en_sitio_conviene(K, a.c_.size(), b.c_.size()) &&
+                productos_sin_rng(K, std::max(a.c_.size(), b.c_.size()) + 1))
+                return ext_en_sitio(K, a.c_, a.degree(), b.c_, b.degree(), {K.one()}, {}, {}, {K.one()});
+        }
+#endif
+        return gcd_ext_original(a, b);
+    }
+    // El bucle original, con polinomios.  Público como referencia para los tests.
+    static ExtGcd gcd_ext_original(const Poly& a, const Poly& b) {
+        a.require_same_field(b);
         const Field& K = a.field();
         Poly x0 = one(K), x1 = zero(K), y0 = zero(K), y1 = one(K), r0 = a, r1 = b;
         while (!r1.is_zero()) {
@@ -3304,8 +3498,11 @@ private:
             // gana desde 640 (bench/calibra_hgcd_nivel.cpp -DOTROS_CUERPOS,
             // clásico / un nivel; p de 30, 127 y 255 bits): 384 0,76x; 512
             // 0,82x; 640 1,01-1,07x; 768 1,08-1,14x; 1024 1,2x; 2048 1,7-1,8x.
+            // Fase 12 (gcd_ext, con el clásico en sitio; -DEXT_OTROS, p de 30,
+            // 255 y 521 bits): 128 0,83-0,91x; 256 0,93-1,00x; 384 1,00-1,08x;
+            // 512 1,10-1,19x; 768 1,23-1,32x.  Antes, 128.
             (void)K;
-            return ext ? 128 : 640;
+            return ext ? 384 : 640;
         } else if constexpr (detail::es_fpn_v<Field>) {
             // Fase 7 (F_(2^127-1), con carga, half-GCD forzado frente al
             // clásico): gcd no gana hasta 2048 (44,9 frente a 48,8 ms);
@@ -3316,12 +3513,29 @@ private:
             // -DSOLO_FPN, p de 192 y 255 bits): los mismos umbrales valen.
             // gcd: 1024 0,74-0,80x; 2048 1,03-1,13x; 4096 1,47-1,57x.
             // gcd_ext: 512 0,95-0,96x; 1024 1,06-1,08x; 2048 1,24-1,25x.
+            // Fase 12 (gcd_ext con el clásico en sitio): F_(2^127-1), 768
+            // 0,97x y 1024 1,03x; FpN<4>, 768 1,03x y 1024 1,10x.  Se deja.
             (void)K;
             return ext ? 768 : 2048;
         } else {
             if (ext) {
-                (void)K;
-                return 192;
+                // Fase 12 (gcd_ext con el clásico en sitio; -DEXT_OTROS).  Antes
+                // 192 en todos estos cuerpos (heredado, sin medir en FqTab).
+                //   FqTab (F_256 y F_(7^4)): 192 0,58-0,62x; 512 0,68-0,76x;
+                //     1024 0,78-0,79x; 2048 0,86-0,95x; 4096 1,15x (F_256).
+                //   FqSwar (F_(3^30)): 128 1,01x; 192 1,07x; 256 1,14x.
+                //   Fq64 con p pequeño (F_9): 128 0,96x; 192 1,02x; 256 1,10x.
+                //   Fq64 con p grande (F_((2^61-1)^2)): 256 0,89x; 384 0,99x;
+                //     512 1,05x; 768 1,15x.
+                if constexpr (kRepresentaFq64) {
+                    (void)K;
+                    return 4096;
+                } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
+                    (void)K;
+                    return 192;
+                } else {
+                    return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 ? 192 : 512;
+                }
             }
             // Fase 10 (gcd), mismo barrido:
             //   FqTab: el half-GCD no gana en ningún grado medido (F_256 y
