@@ -12,9 +12,10 @@ expone como `alcp_native.__version__`, y el paquete `alcp` declara la misma.
 
 ## [Sin publicar]
 
-Fase 9, integrada en `develop` desde `feature/pow-x-mod`; aún sin versión. Informe en
-`docs/optimizacion/fase9.md`. No cambia la API ni los resultados: son los mismos bit a bit y
-el generador aleatorio se consume igual.
+Fases 9 a 11; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
+una está en `docs/optimizacion/`. No cambian los resultados: son los mismos bit a bit y el
+generador aleatorio se consume igual. La fase 11 añade dos cuerpos y dos valores de la
+propiedad `backend` (ver «Añadido»).
 
 ### Rendimiento
 - **`pow_mod`:** con base x, de izquierda a derecha (un cuadrado por bit y un desplazamiento en
@@ -31,6 +32,19 @@ el generador aleatorio se consume igual.
   (`Reducer::mulmod`) y Euclides en sitio y sin inversión en FpN2, Fp con GMP, Fq, FqTab y
   FqSwar. `factor` 1,4-2,1x e `is_irreducible` 1,4-1,8x con primos de 61 a 255 bits; `gcd`
   1,6x con GMP.
+- **Fase 11** (rama `feature/fpn-cuatro-palabras`, pendiente de integrar; informe en
+  `docs/optimizacion/fase11.md`): con p de 129 a 256 bits, `Fp(p)` deja de ir por GMP. Grupo
+  `fp.p256` de la suite, 2,39x; `gcd` 2,5-3,4x, `gcd_ext` 2,2-4,5x, `factor` 2,7-3,1x e
+  `is_irreducible` 2,6-3,2x con p de 255 bits, y entre 3,1x y 7,8x con p de 192 bits. El
+  producto con FFT explícita de esos cuerpos, 1,6-2,0x.
+
+### Añadido
+- **`FpN<3>` y `FpN<4>`** (`alcp/fpn.hpp`, fase 11): cuerpo primo de tamaño fijo para p de 129
+  a 192 bits y de 193 a 256. Misma interfaz que `Fp` y mismos resultados; por dentro guardan
+  los elementos en forma de Montgomery.
+- **Backends `'u192'` y `'u256'`** en el módulo Python: los elige `Fp(p)` con
+  `backend="auto"` para esos tamaños de p. La propiedad `backend` de un `Fp` con p de 129 a
+  256 bits ya no vale `'gmp'` salvo que se pida con `backend="gmp"`.
 
 ### Corregido
 - **`gcd` en FqTab** usaba half-GCD desde grado 384, unas 3 veces más lento que el Euclides
