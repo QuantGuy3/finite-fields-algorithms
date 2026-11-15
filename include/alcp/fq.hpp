@@ -8,7 +8,10 @@
 // Implementación genérica FqT<Base> sobre el cuerpo primo Base:
 //   * Fq   = FqT<Fp>    coeficientes BigInt (GMP), cualquier p: el tipo de siempre,
 //                       con la misma API (Elem = std::vector<BigInt>);
-//   * Fq64 = FqT<Fp64>  coeficientes de 64 bits, p < 2^62 (fp64.hpp).
+//   * Fq64 = FqT<Fp64>  coeficientes de 64 bits, p < 2^62 (fp64.hpp);
+//   * FqN2, FqN3 y FqN4 = FqT<FpN<2>>, FqT<FpN<3>> y FqT<FpN<4>> (fase 14):
+//                       coeficientes de dos, tres y cuatro palabras, p de 63
+//                       a 256 bits (fpn.hpp), sin reservas por coeficiente.
 // Las dos versiones hacen exactamente las mismas operaciones: la aritmética de
 // los coeficientes la aporta Base (incluidos sus ganchos de acumulación
 // perezosa, field.hpp), y la API pública habla en BigInt (modulus(),
@@ -36,6 +39,7 @@
 #include "fp64.hpp"
 #include "polynomial.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <stdexcept>
 #include <string>
@@ -312,6 +316,17 @@ public:
 
     // --- predicates ---------------------------------------------------------
     bool eq(const Elem& a, const Elem& b) const { return a == b; }
+    // Fase 14: orden canónico cuando el cuerpo base no guarda el representante
+    // canónico (FpN<3> y FpN<4>, en forma de Montgomery): el mismo orden
+    // lexicográfico de las coordenadas que da operator< con Fp, comparando
+    // cada coordenada con el orden del cuerpo base.  Poly lo usa para ordenar
+    // los factores (canonical_less).
+    bool menor(const Elem& a, const Elem& b) const
+        requires requires(const Base& B, const BaseElem& x) { { B.menor(x, x) } -> std::convertible_to<bool>; }
+    {
+        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                            [this](const BaseElem& x, const BaseElem& y) { return base_.menor(x, y); });
+    }
     bool is_zero(const Elem& a) const {
         for (const auto& x : a) if (!base_.is_zero(x)) return false;
         return true;
@@ -471,6 +486,14 @@ private:
 // El cuerpo F_q de siempre (coeficientes GMP) y su variante de 64 bits.
 using Fq = FqT<Fp>;
 using Fq64 = FqT<Fp64>;
+// Fase 14: extensiones sobre los cuerpos primos de palabras fijas (p de 63 a
+// 128 bits, de 129 a 192 y de 193 a 256).  Es la misma plantilla: la aritmética
+// de los coeficientes y sus acumuladores perezosos los pone FpN<N>.  Con N = 3
+// y 4 los coeficientes van en forma de Montgomery, así que el orden canónico
+// de los elementos lo da menor() y no la comparación de palabras.
+using FqN2 = FqT<FpN2>;
+using FqN3 = FqT<FpN3>;
+using FqN4 = FqT<FpN4>;
 
 // ¿Son a y b el mismo cuerpo F_q?  Camino rápido: el mismo objeto; si no,
 // mismos parámetros (misma p y mismo módulo mónico).

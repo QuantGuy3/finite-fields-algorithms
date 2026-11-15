@@ -517,6 +517,12 @@ std::vector<typename Field::Elem> mul_extension(const Field& K, const typename F
                 std::size_t n = nw;
                 while (n > 1 && t[n - 1] == 0) --n;
                 c = static_cast<std::uint64_t>(mpn_mod_1(t.data(), static_cast<mp_size_t>(n), pw));
+            } else if constexpr (requires { base.reduce_limbs(t.data(), nw); }) {
+                // Fase 14 (extensiones sobre FpN): el hueco se reduce con el
+                // acumulador del cuerpo base, como en mul_primo.  Con FpN<3> y
+                // FpN<4> el hueco vale a·b·R^2 y sale la forma de Montgomery
+                // del coeficiente, que es lo que espera acc_set.
+                c = base.reduce_limbs(t.data(), nw);
             } else {
                 mpz_import(v.get_mpz_t(), nw, -1, sizeof(limb), 0, 0, t.data());
                 mpz_tdiv_r(v.get_mpz_t(), v.get_mpz_t(), p.get_mpz_t());
