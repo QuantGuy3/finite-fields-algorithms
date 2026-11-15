@@ -67,6 +67,9 @@ void medir_ext(const F& K, const char* nombre, int nmax = 1 << 30) {
     using P = Poly<F>;
     const int n = ALCP_HGCD_UMBRAL;
     if (n > nmax) return;
+    // Si el cuerpo tiene FFT, este producto llena su caché: con la caché vacía
+    // gcd_ext se retira al clásico original para no alterar el generador.
+    (void)(P::random(K, 79) * P::random(K, 79));
     std::vector<P> as, bs;
     for (int i = 0; i < 4; ++i) {
         as.push_back(P::random(K, n));
@@ -104,6 +107,19 @@ int main() {
 #endif
     medir_ext(FpN4(p256), "255 bits (FpN<4>)", 2048);
     medir_ext(FpN3(p192), "2^192 - 2^64 - 1 (FpN<3>)", 2048);
+    return 0;
+#endif
+#ifdef EXT_OTROS  // -DEXT_OTROS: gcd_ext en los cuerpos genéricos (fase 12)
+    medir_ext(FpN2(m127), "F_(2^127-1) (FpN2)", 2048);
+    medir_ext(FpN4(p256), "255 bits (FpN<4>)", 2048);
+    medir_ext(Fp(BigInt(998244353)), "F_998244353 (Fp GMP)", 1024);
+    medir_ext(Fp(p256), "255 bits (Fp GMP)", 1024);
+    medir_ext(Fp((BigInt(1) << 521) - 1), "2^521 - 1 (Fp GMP)", 768);
+    medir_ext(FqTab(BigInt(256)), "F_256 (FqTab)", 8192);
+    medir_ext(FqTab(BigInt(7), 4), "F_(7^4) (FqTab)", 8192);
+    medir_ext(Fq64(Fp64(BigInt(3)), std::vector<BigInt>{1, 0, 1}), "F_9 (Fq64)", 1024);
+    medir_ext(Fq64(Fp64(m61), std::vector<BigInt>{1, 0, 1}), "F_((2^61-1)^2) (Fq64)", 1024);
+    medir_ext(FqSwar(BigInt(3), 30), "F_(3^30) (FqSwar)", 512);
     return 0;
 #endif
     medir(FpN2(m127), "F_(2^127-1) (FpN2)");
