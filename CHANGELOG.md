@@ -12,7 +12,7 @@ expone como `alcp_native.__version__`, y el paquete `alcp` declara la misma.
 
 ## [Sin publicar]
 
-Fases 9 a 12; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
+Fases 9 a 14; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
 una está en `docs/optimizacion/`. No cambian los resultados: son los mismos bit a bit y el
 generador aleatorio se consume igual. La fase 11 añade dos cuerpos y dos valores de la
 propiedad `backend` (ver «Añadido»).
@@ -41,6 +41,12 @@ propiedad `backend` (ver «Añadido»).
   `docs/optimizacion/fase12.md`): `gcd_ext` e `inv_mod` en sitio en los cuerpos que no son
   `Fp64` (FpN, Fp con GMP, Fq, FqTab, FqSwar): 1,2-2,5x hasta grado 128 y 1,4-1,8x con GMP a
   cualquier grado.
+- **Fase 13** (rama `feature/multiplicidad-por-cofactor`, pendiente de integrar; informe en
+  `docs/optimizacion/fase13.md`): `factor` saca las multiplicidades del cofactor en lugar de
+  dividir el polinomio entero por cada factor; 1,03-1,10x con cuerpos pequeños.
+- **Fase 14** (rama `feature/fq-sobre-fpn`, pendiente de integrar; informe en
+  `docs/optimizacion/fase14.md`): las extensiones F_(p^n) con p de 63 a 256 bits dejan de ir
+  por GMP. Producto de elementos 2,0-3,1x, `gcd` 2,1-3,7x, `factor` 2,2-2,8x.
 
 ### Añadido
 - **`FpN<3>` y `FpN<4>`** (`alcp/fpn.hpp`, fase 11): cuerpo primo de tamaño fijo para p de 129
@@ -49,6 +55,10 @@ propiedad `backend` (ver «Añadido»).
 - **Backends `'u192'` y `'u256'`** en el módulo Python: los elige `Fp(p)` con
   `backend="auto"` para esos tamaños de p. La propiedad `backend` de un `Fp` con p de 129 a
   256 bits ya no vale `'gmp'` salvo que se pida con `backend="gmp"`.
+- **`FqN2`, `FqN3` y `FqN4`** (`alcp/fq.hpp`, fase 14): extensiones sobre `FpN<2>`, `FpN<3>` y
+  `FpN<4>`. En el módulo Python, `Fq` las elige con `backend="auto"` cuando p tiene de 63 a 256
+  bits, y su propiedad `backend` vale `'u128'`, `'u192'` o `'u256'` (antes `'gmp'`). El `repr`
+  de un `Fq` de GMP con p de esos tamaños añade `backend='gmp'`.
 
 ### Corregido
 - **`gcd` en FqTab** usaba half-GCD desde grado 384, unas 3 veces más lento que el Euclides

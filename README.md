@@ -47,6 +47,8 @@ Trabajo sobre el port C++ y el binding pybind11. Las prácticas originales de `p
 | Fase 10 | Producto modular fusionado para módulos pequeños y Euclides en sitio en los cuerpos que no son `Fp64`: `factor` 1,4-2,1x e `is_irreducible` 1,4-1,8x con primos de 61 a 255 bits; `gcd` 1,6x con GMP | [docs/optimizacion/fase10.md](docs/optimizacion/fase10.md) |
 | Fase 11 (rama `feature/fpn-cuatro-palabras`) | Cuerpo primo de tres y cuatro palabras (`FpN<3>`, `FpN<4>`) para p de 129 a 256 bits, en forma de Montgomery: grupo `fp.p256` de la suite 2,39x; `gcd` 2,5-3,4x, `factor` 2,7-3,1x e `is_irreducible` 2,6-3,2x frente a GMP con p de 255 bits, y 3,4-5,7x con 192 bits | [docs/optimizacion/fase11.md](docs/optimizacion/fase11.md) |
 | Fase 12 (rama `feature/gcd-ext-en-sitio`) | Euclides extendido en sitio en los cuerpos que no son `Fp64`: `gcd_ext` clásico 1,2-2,5x hasta grado 128 y 1,4-1,8x con GMP; umbrales del half-GCD de `gcd_ext` recalibrados (en FqTab era hasta 1,9 veces más lento que el clásico) | [docs/optimizacion/fase12.md](docs/optimizacion/fase12.md) |
+| Fase 13 (rama `feature/multiplicidad-por-cofactor`) | Multiplicidades de `factor()` a partir del cofactor: `factor` 1,03-1,10x con cuerpos pequeños | [docs/optimizacion/fase13.md](docs/optimizacion/fase13.md) |
+| Fase 14 (rama `feature/fq-sobre-fpn`) | Extensiones F_(p^n) con p de 63 a 256 bits sobre `FpN` en lugar de GMP: producto de elementos 2,0-3,1x, `gcd` 2,1-3,7x, `factor` 2,2-2,8x | [docs/optimizacion/fase14.md](docs/optimizacion/fase14.md) |
 
 ### Uso rápido
 
