@@ -3179,8 +3179,24 @@ public:
             auto part = prod.equal_degree(d);
             irreducibles.insert(irreducibles.end(), part.begin(), part.end());
         }
-        for (auto& u : irreducibles)
-            F.factors.emplace_back(u, multiplicity(u));
+        // Fase 13: multiplicidades a partir del cofactor.  g es el producto de
+        // los factores irreducibles distintos, cada uno una vez, así que
+        // w = f / g = c·∏ u^(e-1) y la multiplicidad de u en f es 1 más su
+        // multiplicidad en w.  Antes se dividía f entero por cada factor (al
+        // menos dos divisiones de grado completo por factor); w suele ser una
+        // constante (f libre de cuadrados: no se divide nada) o de grado
+        // pequeño.  Las multiplicidades son las mismas.
+        if (g.degree() == degree()) {
+            for (auto& u : irreducibles) F.factors.emplace_back(u, 1);
+        } else {
+#ifdef ALCP_MULTIPLICIDAD_ORIGINAL  // solo para medir: la división de f por cada factor
+            for (auto& u : irreducibles) F.factors.emplace_back(u, multiplicity(u));
+#else
+            const Poly w = *this / g;
+            for (auto& u : irreducibles)
+                F.factors.emplace_back(u, u.degree() <= w.degree() ? 1 + w.multiplicity(u) : 1);
+#endif
+        }
         std::sort(F.factors.begin(), F.factors.end(),
                   [](const std::pair<Poly, int>& a, const std::pair<Poly, int>& b) {
                       return canonical_less(a.first, b.first);
