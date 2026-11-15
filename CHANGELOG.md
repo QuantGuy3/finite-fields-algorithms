@@ -12,7 +12,7 @@ expone como `alcp_native.__version__`, y el paquete `alcp` declara la misma.
 
 ## [Sin publicar]
 
-Fases 9 a 11; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
+Fases 9 a 12; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
 una está en `docs/optimizacion/`. No cambian los resultados: son los mismos bit a bit y el
 generador aleatorio se consume igual. La fase 11 añade dos cuerpos y dos valores de la
 propiedad `backend` (ver «Añadido»).
@@ -37,6 +37,10 @@ propiedad `backend` (ver «Añadido»).
   `fp.p256` de la suite, 2,39x; `gcd` 2,5-3,4x, `gcd_ext` 2,2-4,5x, `factor` 2,7-3,1x e
   `is_irreducible` 2,6-3,2x con p de 255 bits, y entre 3,1x y 7,8x con p de 192 bits. El
   producto con FFT explícita de esos cuerpos, 1,6-2,0x.
+- **Fase 12** (rama `feature/gcd-ext-en-sitio`, pendiente de integrar; informe en
+  `docs/optimizacion/fase12.md`): `gcd_ext` e `inv_mod` en sitio en los cuerpos que no son
+  `Fp64` (FpN, Fp con GMP, Fq, FqTab, FqSwar): 1,2-2,5x hasta grado 128 y 1,4-1,8x con GMP a
+  cualquier grado.
 
 ### Añadido
 - **`FpN<3>` y `FpN<4>`** (`alcp/fpn.hpp`, fase 11): cuerpo primo de tamaño fijo para p de 129
@@ -50,6 +54,9 @@ propiedad `backend` (ver «Añadido»).
 - **`gcd` en FqTab** usaba half-GCD desde grado 384, unas 3 veces más lento que el Euclides
   clásico; ya no lo usa. Los umbrales de `gcd` de Fp con GMP (640), FpN2 (2048) y Fq64 con p
   grande (1024) se han recalibrado. Los resultados no cambian, solo el tiempo.
+- **`gcd_ext` en FqTab** usaba half-GCD desde grado 192 (umbral heredado, sin medir), hasta
+  1,9 veces más lento que el Euclides clásico; ahora desde 4096. Los de Fp con GMP (384) y
+  Fq con p de más de 32 bits (512) también se han recalibrado (fase 12).
 
 ### Cambiado
 - La condición que protege el consumo del generador aleatorio está en un solo sitio,

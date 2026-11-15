@@ -46,6 +46,7 @@ Trabajo sobre el port C++ y el binding pybind11. Las prácticas originales de `p
 | Fase 9 | Potencias modulares (x^k de izquierda a derecha, ventana deslizante), Euclides sin inversión, factorización de igual grado con norma por Frobenius y umbrales del half-GCD: suite 1,064x sobre la fase 8, con `pow_mod` 1,52x, `factor` 1,40x e `is_irreducible` 1,29x; `factor` en F_(2^127−1) 2,5x | [docs/optimizacion/fase9.md](docs/optimizacion/fase9.md) |
 | Fase 10 | Producto modular fusionado para módulos pequeños y Euclides en sitio en los cuerpos que no son `Fp64`: `factor` 1,4-2,1x e `is_irreducible` 1,4-1,8x con primos de 61 a 255 bits; `gcd` 1,6x con GMP | [docs/optimizacion/fase10.md](docs/optimizacion/fase10.md) |
 | Fase 11 (rama `feature/fpn-cuatro-palabras`) | Cuerpo primo de tres y cuatro palabras (`FpN<3>`, `FpN<4>`) para p de 129 a 256 bits, en forma de Montgomery: grupo `fp.p256` de la suite 2,39x; `gcd` 2,5-3,4x, `factor` 2,7-3,1x e `is_irreducible` 2,6-3,2x frente a GMP con p de 255 bits, y 3,4-5,7x con 192 bits | [docs/optimizacion/fase11.md](docs/optimizacion/fase11.md) |
+| Fase 12 (rama `feature/gcd-ext-en-sitio`) | Euclides extendido en sitio en los cuerpos que no son `Fp64`: `gcd_ext` clásico 1,2-2,5x hasta grado 128 y 1,4-1,8x con GMP; umbrales del half-GCD de `gcd_ext` recalibrados (en FqTab era hasta 1,9 veces más lento que el clásico) | [docs/optimizacion/fase12.md](docs/optimizacion/fase12.md) |
 
 ### Uso rápido
 
