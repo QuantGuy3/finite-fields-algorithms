@@ -1,0 +1,30 @@
+F_7                    libre de cuadrados     grado  58   anterior     341.4 us   nuevo     326.4 us    1.05x
+F_7                    forma de la suite      grado  62   anterior     346.9 us   nuevo     330.1 us    1.05x
+F_7                    multiplicidades altas  grado  36   anterior     253.1 us   nuevo     246.4 us    1.03x
+F_101                  libre de cuadrados     grado  96   anterior     642.4 us   nuevo     598.8 us    1.07x
+F_101                  forma de la suite      grado 100   anterior     596.8 us   nuevo     541.7 us    1.10x
+F_101                  multiplicidades altas  grado  56   anterior     322.3 us   nuevo     313.2 us    1.03x
+F_998244353            libre de cuadrados     grado  34   anterior     561.7 us   nuevo     553.0 us    1.02x
+F_998244353            forma de la suite      grado  40   anterior     563.7 us   nuevo     542.5 us    1.04x
+F_998244353            multiplicidades altas  grado  36   anterior     364.3 us   nuevo     356.6 us    1.02x
+F_(2^61-1)             libre de cuadrados     grado  25   anterior     514.4 us   nuevo     501.9 us    1.02x
+F_(2^61-1)             forma de la suite      grado  26   anterior     553.8 us   nuevo     548.2 us    1.01x
+F_(2^61-1)             multiplicidades altas  grado  28   anterior     422.8 us   nuevo     415.5 us    1.02x
+F_(2^127-1)            libre de cuadrados     grado  18   anterior    1079.1 us   nuevo    1072.9 us    1.01x
+F_(2^127-1)            forma de la suite      grado  19   anterior    1200.0 us   nuevo    1189.6 us    1.01x
+F_(2^127-1)            multiplicidades altas  grado  24   anterior     862.4 us   nuevo     848.3 us    1.02x
+255 bits (FpN<4>)      libre de cuadrados     grado  11   anterior    2229.9 us   nuevo    2217.4 us    1.01x
+255 bits (FpN<4>)      forma de la suite      grado  12   anterior   24381.5 us   nuevo   23864.0 us    1.02x
+255 bits (FpN<4>)      multiplicidades altas  grado  21   anterior    2269.0 us   nuevo    2240.9 us    1.01x
+F_256                  libre de cuadrados     grado  26   anterior     300.3 us   nuevo     294.1 us    1.02x
+F_256                  forma de la suite      grado  30   anterior     299.5 us   nuevo     298.1 us    1.00x
+F_256                  multiplicidades altas  grado  28   anterior    4576.7 us   nuevo    4558.8 us    1.00x
+F_(7^4)                libre de cuadrados     grado  19   anterior    4503.3 us   nuevo    4669.1 us    0.96x
+F_(7^4)                forma de la suite      grado  20   anterior    5158.5 us   nuevo    5383.1 us    0.96x
+F_(7^4)                multiplicidades altas  grado  26   anterior    5053.4 us   nuevo    4935.9 us    1.02x
+F_((2^61-1)^2)         libre de cuadrados     grado   6   anterior    1097.1 us   nuevo    1080.7 us    1.02x
+F_((2^61-1)^2)         forma de la suite      grado   7   anterior     988.6 us   nuevo     965.1 us    1.02x
+F_((2^61-1)^2)         multiplicidades altas  grado  20   anterior    1615.8 us   nuevo    1567.6 us    1.03x
+F_(3^30)               libre de cuadrados     grado   4   anterior    1416.3 us   nuevo    1402.1 us    1.01x
+F_(3^30)               forma de la suite      grado   5   anterior   12514.5 us   nuevo   11968.2 us    1.05x
+F_(3^30)               multiplicidades altas  grado  19   anterior    4727.8 us   nuevo    4478.6 us    1.06x

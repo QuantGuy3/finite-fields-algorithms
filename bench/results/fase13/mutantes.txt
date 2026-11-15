@@ -1,0 +1,10 @@
+('sin_uno', 'DETECTADO (1171 fallos, salida 1)')
+('siempre_libre', 'DETECTADO (1171 fallos, salida 1)')
+('grado_igual', 'DETECTADO (166 fallos, salida 1)')
+('cofactor_f', 'DETECTADO (1171 fallos, salida 1)')
+
+Resumen:
+  sin_uno        DETECTADO (1171 fallos, salida 1)
+  siempre_libre  DETECTADO (1171 fallos, salida 1)
+  grado_igual    DETECTADO (166 fallos, salida 1)
+  cofactor_f     DETECTADO (1171 fallos, salida 1)
