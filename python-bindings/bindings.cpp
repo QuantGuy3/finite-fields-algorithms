@@ -51,11 +51,13 @@
 // generador aleatorio: la API Python no cambia, solo la velocidad.
 // Fase 7 (propuesta 3): Fp tiene un tercer backend, FpN2 (alcp/fpn.hpp, dos
 // palabras de máquina), que Fp(p) elige con backend="auto" para
-// 2^62 <= p < 2^128 (propiedad backend = 'u128').  Fq no lo usa: sus
-// extensiones con p >= 2^62 siguen en GMP (FqT<FpN2> no está implementado).
+// 2^62 <= p < 2^128 (propiedad backend = 'u128').  (Hasta la fase 14 Fq no
+// lo usaba: sus extensiones con p >= 2^62 iban por GMP.)
 // Fase 11: dos backends más, FpN<3> y FpN<4> (tres y cuatro palabras), que
 // Fp(p) elige con backend="auto" para 2^128 <= p < 2^192 (backend = 'u192') y
 // 2^192 <= p < 2^256 (backend = 'u256').  Por encima sigue GMP.
+// Fase 14: Fq usa los mismos tres cuerpos base para p >= 2^62 (FqN2, FqN3 y
+// FqN4, es decir, FqT<FpN<N>>), con los mismos valores de `backend`.
 // Fase 7 (propuesta 7): con backend 'u64', Fq elige además FqTab (q <= 2^16,
 // tablas de logaritmos) o FqSwar (p pequeño, huecos de 16 bits) cuando caben;
 // son el mismo cuerpo que Fq64 con el mismo módulo y dan exactamente lo mismo
@@ -90,6 +92,9 @@ using alcp::FpN3;
 using alcp::FpN4;
 using alcp::Fq;
 using alcp::Fq64;
+using alcp::FqN2;
+using alcp::FqN3;
+using alcp::FqN4;
 using alcp::FqSwar;
 using alcp::FqTab;
 
@@ -399,8 +404,11 @@ struct FpW {
 };
 
 struct FqW {
-    using Var = std::variant<Fq, Fq64, FqTab, FqSwar>;
-    using PolyVar = std::variant<alcp::Poly<Fq>, alcp::Poly<Fq64>, alcp::Poly<FqTab>, alcp::Poly<FqSwar>>;
+    // Fase 14: tres alternativas más, las extensiones sobre FpN<2>, FpN<3> y
+    // FpN<4> (p de 63 a 256 bits).
+    using Var = std::variant<Fq, Fq64, FqTab, FqSwar, FqN2, FqN3, FqN4>;
+    using PolyVar = std::variant<alcp::Poly<Fq>, alcp::Poly<Fq64>, alcp::Poly<FqTab>, alcp::Poly<FqSwar>, alcp::Poly<FqN2>,
+                                 alcp::Poly<FqN3>, alcp::Poly<FqN4>>;
     Var K;
     FqW(const BigInt& q, bool gmp) : K(desde_q(q, gmp)) {}
     FqW(const BigInt& p, std::vector<BigInt> g, bool gmp) : K(desde_modulo(p, std::move(g), gmp)) {}
@@ -419,6 +427,10 @@ struct FqW {
                 if (FqSwar::fits(p, e)) return Var(std::in_place_type<FqSwar>, q);
                 return Var(std::in_place_type<Fq64>, q);
             }
+            // Fase 14: mismo módulo aleatorio y mismo generador que Fq(q).
+            if (FpN2::fits(p)) return Var(std::in_place_type<FqN2>, q);
+            if (FpN3::fits(p)) return Var(std::in_place_type<FqN3>, q);
+            if (FpN4::fits(p)) return Var(std::in_place_type<FqN4>, q);
         }
         return Var(std::in_place_type<Fq>, q);
     }
@@ -430,6 +442,10 @@ struct FqW {
             if (FqSwar::fits(p, e)) return Var(std::in_place_type<FqSwar>, Fp64(p), std::move(g));
             return Var(std::in_place_type<Fq64>, Fp64(p), std::move(g));
         }
+        // Fase 14: FpN<N> valida p como Fp (mismo mensaje si no es primo).
+        if (!gmp && FpN2::fits(p)) return Var(std::in_place_type<FqN2>, FpN2(p), std::move(g));
+        if (!gmp && FpN3::fits(p)) return Var(std::in_place_type<FqN3>, FpN3(p), std::move(g));
+        if (!gmp && FpN4::fits(p)) return Var(std::in_place_type<FqN4>, FpN4(p), std::move(g));
         return Var(std::in_place_type<Fq>, Fp(p), std::move(g));
     }
 };
@@ -599,16 +615,16 @@ py::tuple clave(const alcp::FqT<B>& K) {
 inline py::tuple clave(const FqTab& K) { return clave(K.reference()); }
 
 // El repr es evaluable y da un cuerpo igual: si se forzó GMP para un p que
-// cabría en 64 bits, se añade backend='gmp'.  En Fp también para un p del
-// rango de FpN2 (fase 7) o de FpN<3> y FpN<4> (fase 11); en Fq no, porque Fq
-// no tiene esos backends.
+// cabría en 64 bits, se añade backend='gmp'.  También para un p del rango de
+// FpN2 (fase 7) o de FpN<3> y FpN<4> (fase 11), en Fp y, desde la fase 14, en Fq.
 inline std::string sufijo_backend(const BigInt& p, bool es_gmp) {
-    return es_gmp && Fp64::fits(p) ? ", backend='gmp'" : "";
+    // Fase 14: también en Fq con p del rango de FpN (antes solo en Fp).
+    const bool hay_otro = Fp64::fits(p) || FpN2::fits(p) || FpN3::fits(p) || FpN4::fits(p);
+    return es_gmp && hay_otro ? ", backend='gmp'" : "";
 }
 inline std::string repr_cuerpo(const Fp& K) {
     const BigInt& p = K.characteristic();
-    const bool palabras = FpN2::fits(p) || FpN3::fits(p) || FpN4::fits(p);
-    return "Fp(" + p.get_str() + (palabras ? ", backend='gmp'" : sufijo_backend(p, true)) + ")";
+    return "Fp(" + p.get_str() + sufijo_backend(p, true) + ")";
 }
 inline std::string repr_cuerpo(const Fp64& K) { return "Fp(" + K.characteristic().get_str() + ")"; }
 inline std::string repr_cuerpo(const FpN2& K) { return "Fp(" + K.characteristic().get_str() + ")"; }
@@ -898,9 +914,9 @@ struct OpsCuerpo {
         return en(f, [](const auto& K) -> std::string {
             using T = std::decay_t<decltype(K)>;
             if constexpr (std::is_same_v<T, Fp> || std::is_same_v<T, Fq>) return "gmp";
-            else if constexpr (std::is_same_v<T, FpN2>) return "u128";
-            else if constexpr (std::is_same_v<T, FpN3>) return "u192";  // fase 11
-            else if constexpr (std::is_same_v<T, FpN4>) return "u256";  // fase 11
+            else if constexpr (std::is_same_v<T, FpN2> || std::is_same_v<T, FqN2>) return "u128";
+            else if constexpr (std::is_same_v<T, FpN3> || std::is_same_v<T, FqN3>) return "u192";  // fases 11 y 14
+            else if constexpr (std::is_same_v<T, FpN4> || std::is_same_v<T, FqN4>) return "u256";  // fases 11 y 14
             else return "u64";
         });
     }

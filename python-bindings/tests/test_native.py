@@ -1012,7 +1012,7 @@ def test_backend_por_defecto_y_forzado():
     assert al.Fp(2**128 + 51).backend == "u192" and al.Fp(2**256 + 297).backend == "gmp"  # fase 11: FpN<3> y FpN<4>
     assert al.Fp(7, backend="gmp").backend == "gmp" and al.Fp(7, backend="auto").backend == "u64"
     assert al.Fq(9).backend == "u64" and al.Fq(2, AES).backend == "u64"
-    assert al.Fq(M127).backend == "gmp" and al.Fq(M127, [1, 1]).backend == "gmp"
+    assert al.Fq(M127).backend == "u128" and al.Fq(M127, [1, 1]).backend == "u128"  # fase 14: Fq sobre FpN2
     assert al.Fq(9, backend="gmp").backend == "gmp" and al.Fq(2, AES, backend="gmp").backend == "gmp"
     for crear in (lambda: al.Fp(7, backend="rapido"), lambda: al.Fq(9, backend="u64"),
                   lambda: al.Fq(3, [1, 0, 1], backend="")):

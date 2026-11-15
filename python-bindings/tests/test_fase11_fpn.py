@@ -71,7 +71,7 @@ def test_rango_y_backend(p):
     assert al.is_prime(p)
     esperado = "u192" if p < 2**192 else "u256"
     assert al.Fp(p).backend == esperado and al.Fp(p, backend="gmp").backend == "gmp"
-    assert al.Fq(p, [1, 1]).backend == "gmp"  # Fq no tiene backends de varias palabras
+    assert al.Fq(p, [1, 1]).backend == esperado  # fase 14: Fq usa los mismos cuerpos base
 
 
 def test_limites_de_los_rangos():
