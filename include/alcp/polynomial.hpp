@@ -442,41 +442,150 @@ using Tab = FFTTables<W>;
 // gana al escolar con acumulación perezosa (prefer_fft de Fp64 exige 64).
 inline constexpr std::size_t kMin = 64;
 
-inline void directa(const Tab& t, std::vector<W>& a) { fft::word::transform(t, a.data(), a.size(), false); }
-inline void inversa(const Tab& t, std::vector<W>& a) { fft::word::transform(t, a.data(), a.size(), true); }
+using W32 = std::uint32_t;
 
-// a[i] <- a[i]·b[i] mod p (producto punto a punto, como convolve_word).
-inline void producto(std::vector<W>& a, const std::vector<W>& b, W p) {
-    for (std::size_t i = 0; i < a.size(); ++i) a[i] = fft::word::mul_mod(a[i], b[i], p);
+// Fase 9: ¿tienen las tablas t el camino AVX2 de 32 bits (p < 2^30, tamaño
+// >= 16 y CPU con AVX2; fft.hpp, «Convolución AVX2»)?  Es la misma condición
+// con la que fft::detail::convolve_word lo elige.
+inline bool carriles32(const Tab& t) {
+#if ALCP_NTT_AVX2
+    return t.word.w32.p != 0;
+#else
+    (void)t;
+    return false;
+#endif
 }
 
-// Transformada de un operando que se reutiliza, con los cocientes de Shoup de
-// cada valor: el producto punto a punto por ella no divide.
+// ¿Tendrán las tablas de F_p (de tamaño >= 16) el camino de 32 bits?  La
+// condición de fft::build_tables salvo el tamaño.
+inline bool carriles32(W p) { return p < (W(1) << 30) && (p & 1) != 0 && fft::word::avx2_disponible(); }
+
+// Fase 9: tamaño mínimo de la división (inverse_series, divmod_with_inverse y
+// Reducer) con el camino de 32 bits, cuyas transformadas son varias veces más
+// baratas.  Es solo el suelo: quien decide es prefer_newton, que no elige
+// Newton por debajo de 20 coeficientes (ver allí la calibración).  El Composer
+// y el half-GCD siguen con kMin: no se han vuelto a calibrar.
+#ifdef ALCP_MEDIO_MIN32
+inline constexpr std::size_t kMin32 = ALCP_MEDIO_MIN32;  // solo para calibrar (bench/calibra_newton32.cpp)
+#else
+inline constexpr std::size_t kMin32 = 16;
+#endif
+inline std::size_t minimo(W p) { return carriles32(p) ? kMin32 : kMin; }
+
+// Espectro: la transformada directa de un vector de coeficientes, en la
+// representación del camino de NTT que corresponda a sus tablas (fase 9).
+//   * w: palabras de 64 bits en orden natural y valores en [0, p)
+//     (fft::word::transform, como hasta la fase 8);
+//   * v: carriles de 32 bits en orden de bits invertido y valores perezosos
+//     (fft::word::avx2::dif), si carriles32(tablas).  Solo uno de los dos
+//     vectores tiene datos.
+// Hasta la fase 8 estas rutas usaban siempre la NTT escalar aunque el producto
+// (convolve_word) ya fuera por AVX2: reducir módulo m costaba de 4 a 9 veces
+// más que multiplicar (docs/optimizacion/investigacion-fase9.md, punto 1).
+// Las tablas, los twiddles y la aritmética módulo p son los mismos.
+//
+// Invariante del camino de 32 bits: el n^{-1} de la transformada inversa va
+// dentro del producto punto a punto (avx2::punto) y no en la inversa
+// (avx2::dit), así que todo espectro que llegue a `inversa` debe ser un
+// producto de DOS transformadas directas (producto, aplica) o una suma de
+// tales productos (hgcdw::fma2).  Todos los usos lo cumplen.
+struct Esp {
+    std::vector<W> w;
+    std::vector<W32> v;
+    std::size_t size() const { return v.empty() ? w.size() : v.size(); }
+    bool vacio() const { return w.empty() && v.empty(); }
+};
+
+// Espectro del vector nulo de tamaño n (el tamaño de t).
+inline Esp ceros(const Tab& t, std::size_t n) {
+    Esp E;
+    if (carriles32(t)) E.v.assign(n, 0);
+    else E.w.assign(n, 0);
+    return E;
+}
+
+// Transformada directa de a: coeficientes en [0, p), ya rellenados con ceros
+// hasta el tamaño de t.
+inline Esp directa(const Tab& t, std::vector<W> a) {
+    Esp E;
+#if ALCP_NTT_AVX2
+    if (carriles32(t)) {
+        E.v.resize(a.size());
+        for (std::size_t i = 0; i < a.size(); ++i) E.v[i] = static_cast<W32>(a[i]);
+        fft::word::avx2::dif(t.word.w32, E.v.data(), E.v.size());
+        return E;
+    }
+#endif
+    fft::word::transform(t, a.data(), a.size(), false);
+    E.w = std::move(a);
+    return E;
+}
+
+// Transformada inversa de a (ver el invariante de Esp): coeficientes en
+// [0, p) y en orden natural.
+inline std::vector<W> inversa(const Tab& t, Esp&& a, W p) {
+#if ALCP_NTT_AVX2
+    if (!a.v.empty()) {
+        fft::word::avx2::dit(t.word.w32, a.v.data(), a.v.size());
+        std::vector<W> r(a.v.size());
+        // [0, 4p) -> [0, p), como al final de convolve_word.
+        for (std::size_t i = 0; i < r.size(); ++i) r[i] = fft::word::red(fft::word::red(a.v[i], 2 * p), p);
+        return r;
+    }
+#endif
+    (void)p;
+    fft::word::transform(t, a.w.data(), a.w.size(), true);
+    return std::move(a.w);
+}
+
+// a[i] <- a[i]·b[i] mod p (producto punto a punto, como convolve_word); a y b
+// transformados con las mismas tablas t.
+inline void producto(const Tab& t, Esp& a, const Esp& b, W p) {
+#if ALCP_NTT_AVX2
+    if (!a.v.empty()) {
+        fft::word::avx2::punto(t.word.w32, a.v.data(), b.v.data(), a.v.size());
+        return;
+    }
+#endif
+    (void)t;
+    for (std::size_t i = 0; i < a.w.size(); ++i) a.w[i] = fft::word::mul_mod(a.w[i], b.w[i], p);
+}
+
+// Transformada de un operando que se reutiliza.  En el camino de 64 bits
+// lleva los cocientes de Shoup de cada valor: el producto punto a punto por
+// ella no divide.
 // Fase 7: guarda las tablas con las que se transformó; el otro operando hay
 // que transformarlo con ESAS tablas (*tab), no con las que haya en la caché
 // en ese momento (ver fft::tablas_sin_rng: la raíz puede ser otra).
 struct Fija {
-    std::vector<W> w, ws;
+    Esp e;
+    std::vector<W> ws;    // cocientes de Shoup de e.w (vacío en el camino de 32 bits)
     std::size_t len = 0;  // coeficientes del operando antes de transformar
     std::shared_ptr<const Tab> tab;
-    bool vacia() const { return w.empty(); }
+    bool vacia() const { return e.vacio(); }
+    std::size_t size() const { return e.size(); }  // tamaño de la transformada
 };
 
 // Transforma a (ya rellenado con ceros hasta el tamaño de *t) y prepara Shoup.
 inline Fija fija(std::shared_ptr<const Tab> t, std::vector<W> a, std::size_t len, W p) {
-    directa(*t, a);
     Fija F;
+    F.e = directa(*t, std::move(a));
+    F.ws.resize(F.e.w.size());
+    for (std::size_t i = 0; i < F.e.w.size(); ++i) F.ws[i] = fft::word::shoup(F.e.w[i], p);
     F.tab = std::move(t);
-    F.ws.resize(a.size());
-    for (std::size_t i = 0; i < a.size(); ++i) F.ws[i] = fft::word::shoup(a[i], p);
-    F.w = std::move(a);
     F.len = len;
     return F;
 }
 
-// a[i] <- a[i]·F[i] mod p con los cocientes de Shoup de F.
-inline void aplica(const Fija& F, std::vector<W>& a, W p) {
-    for (std::size_t i = 0; i < a.size(); ++i) a[i] = fft::word::mul_shoup(F.w[i], F.ws[i], a[i], p);
+// a[i] <- a[i]·F[i] mod p; a transformado con las tablas de F (*F.tab).
+inline void aplica(const Fija& F, Esp& a, W p) {
+#if ALCP_NTT_AVX2
+    if (!a.v.empty()) {
+        fft::word::avx2::punto(F.tab->word.w32, a.v.data(), F.e.v.data(), a.v.size());
+        return;
+    }
+#endif
+    for (std::size_t i = 0; i < a.w.size(); ++i) a.w[i] = fft::word::mul_shoup(F.e.w[i], F.ws[i], a.w[i], p);
 }
 
 // v[0..len) plegado módulo x^N - 1: r[i mod N] += v[i].  Con len <= N es la
@@ -814,33 +923,50 @@ inline unsigned long elige_k(std::size_t L) {
 }
 
 // Transformada directa de c plegado módulo x^n - 1 (t de tamaño n).
-inline std::vector<W> directa(const Tab& t, const std::vector<W>& c, std::size_t n, W p) {
-    std::vector<W> v = medio::pliega(c.data(), c.size(), n, p);
-    if (!c.empty()) medio::directa(t, v);
-    return v;
+inline medio::Esp directa(const Tab& t, const std::vector<W>& c, std::size_t n, W p) {
+    if (c.empty()) return medio::ceros(t, n);
+    return medio::directa(t, medio::pliega(c.data(), c.size(), n, p));
 }
 
-// out[i] = x1[i]·y1[i] + x2[i]·y2[i] mod p (valores en [0, p)).
-inline void fma2(std::vector<W>& out, const std::vector<W>& x1, const std::vector<W>& y1, const std::vector<W>& x2,
-                 const std::vector<W>& y2, W p) {
-    const std::size_t n = x1.size();
-    out.resize(n);
+// out = x1·y1 + x2·y2 punto a punto (espectros de las mismas tablas t).
+inline void fma2(const Tab& t, medio::Esp& out, const medio::Esp& x1, const medio::Esp& y1, const medio::Esp& x2,
+                 const medio::Esp& y2, W p) {
+#if ALCP_NTT_AVX2
+    if (!x1.v.empty()) {
+        // Fase 9 (camino de 32 bits): dos productos de Montgomery con n^{-1}
+        // (avx2::punto, cada uno en [0, 2p)) y su suma, en [0, 4p): cabe en
+        // 32 bits (p < 2^30) y es el rango que admite avx2::dit.
+        const std::size_t n = x1.v.size();
+        out.w.clear();
+        out.v = x1.v;
+        fft::word::avx2::punto(t.word.w32, out.v.data(), y1.v.data(), n);
+        std::vector<medio::W32> s = x2.v;
+        fft::word::avx2::punto(t.word.w32, s.data(), y2.v.data(), n);
+        for (std::size_t i = 0; i < n; ++i) out.v[i] += s[i];
+        return;
+    }
+#endif
+    (void)t;
+    const std::size_t n = x1.w.size();
+    out.v.clear();
+    out.w.resize(n);
     if (p < (W(1) << 31)) {
         // La suma cabe en 64 bits (< 2^63): una reducción de Barrett con
         // mu = floor((2^64 - 1)/p) deja el resto en [0, 3p).
         const W mu = ~W(0) / p;
         for (std::size_t i = 0; i < n; ++i) {
-            const W s = x1[i] * y1[i] + x2[i] * y2[i];
+            const W s = x1.w[i] * y1.w[i] + x2.w[i] * y2.w[i];
             const W q = static_cast<W>((static_cast<W128>(s) * mu) >> 64);
             W r = s - q * p;
             r -= p & (0 - static_cast<W>(r >= p));
             r -= p & (0 - static_cast<W>(r >= p));
-            out[i] = r;
+            out.w[i] = r;
         }
     } else {
         // Con p < 2^62 la suma de los dos productos es < 2^125: una sola división.
         for (std::size_t i = 0; i < n; ++i)
-            out[i] = static_cast<W>((static_cast<W128>(x1[i]) * y1[i] + static_cast<W128>(x2[i]) * y2[i]) % p);
+            out.w[i] =
+                static_cast<W>((static_cast<W128>(x1.w[i]) * y1.w[i] + static_cast<W128>(x2.w[i]) * y2.w[i]) % p);
     }
 }
 
@@ -868,18 +994,18 @@ inline std::size_t lprod(const std::vector<W>& x, const std::vector<W>& y) {
     return (x.empty() || y.empty()) ? 0 : x.size() + y.size() - 1;
 }
 
-// v es la transformada (tamaño n) de x1·y1 + x2·y2.  Devuelve sus coeficientes:
-// la transformada inversa y, si el producto tiene más de n coeficientes
-// (envoltura; nunca más de 2n), los j >= n se calculan directamente y se
-// restan de v[j - n], donde se habían sumado al envolver.
-inline std::vector<W> final_(const Tab& t, std::vector<W>& v, const std::vector<W>& x1, const std::vector<W>& y1,
+// e es la transformada (tamaño n) de x1·y1 + x2·y2 (fma2).  Devuelve sus
+// coeficientes: la transformada inversa y, si el producto tiene más de n
+// coeficientes (envoltura; nunca más de 2n), los j >= n se calculan
+// directamente y se restan de v[j - n], donde se habían sumado al envolver.
+inline std::vector<W> final_(const Tab& t, medio::Esp& e, const std::vector<W>& x1, const std::vector<W>& y1,
                              const std::vector<W>& x2, const std::vector<W>& y2, W p) {
-    const std::size_t n = v.size();
-    medio::inversa(t, v);
+    const std::size_t n = e.size();
+    std::vector<W> v = medio::inversa(t, std::move(e), p);
     const std::size_t L = std::max(lprod(x1, y1), lprod(x2, y2));
     if (L <= n) {
         v.resize(L);
-        return std::move(v);
+        return v;
     }
     const W r64 = static_cast<W>((static_cast<W128>(1) << 64) % p);
     const W r128 = static_cast<W>(static_cast<W128>(r64) * r64 % p);
@@ -892,7 +1018,7 @@ inline std::vector<W> final_(const Tab& t, std::vector<W>& v, const std::vector<
         d -= p & (0 - static_cast<W>(d >= p));
         v[j - n] = d;
     }
-    return std::move(v);
+    return v;
 }
 
 }  // namespace hgcdw
@@ -1445,7 +1571,7 @@ public:
         if (n == 1) return {K.inv(a[0])};
         if constexpr (fft::NativeWordField<Field>) {
             // Fase 6: producto medio si la NTT ya está disponible (ver inverse_series_medio).
-            if (n >= medio::kMin && ntt_sin_rng(K, n)) return inverse_series_medio(K, a, n);
+            if (n >= medio::minimo(K.modulus64()) && ntt_sin_rng(K, n)) return inverse_series_medio(K, a, n);
         }
         const std::size_t k = (n + 1) / 2;
         std::vector<Elem> xk = inverse_series(K, a, k);
@@ -1504,15 +1630,15 @@ public:
         std::vector<W> fa(N, 0), fx(N, 0);
         std::copy(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(std::min(n, a.size())), fa.begin());
         std::copy(x.begin(), x.end(), fx.begin());
-        medio::directa(t, fa);
-        medio::directa(t, fx);
-        medio::producto(fa, fx, p);
-        medio::inversa(t, fa);
+        medio::Esp FA = medio::directa(t, std::move(fa));
+        const medio::Esp FX = medio::directa(t, std::move(fx));
+        medio::producto(t, FA, FX, p);
+        fa = medio::inversa(t, std::move(FA), p);
         std::vector<W> e(N, 0);
         for (std::size_t i = k; i < n; ++i) e[i - k] = fa[i];
-        medio::directa(t, e);
-        medio::producto(e, fx, p);
-        medio::inversa(t, e);
+        medio::Esp E = medio::directa(t, std::move(e));
+        medio::producto(t, E, FX, p);
+        e = medio::inversa(t, std::move(E), p);
         x.resize(n);
         for (std::size_t i = 0; i < n - k; ++i) x[k + i] = K.neg(e[i]);
         return x;
@@ -1538,10 +1664,9 @@ public:
         std::vector<W> b(N1, 0), gb(N1, 0);
         for (std::size_t i = 0; i < d1; ++i) b[i] = c_[m1 - 1 - i];
         std::copy(ginv.begin(), ginv.end(), gb.begin());
-        medio::directa(t1, b);
-        medio::directa(t1, gb);
-        medio::producto(b, gb, p);
-        medio::inversa(t1, b);
+        medio::Esp B = medio::directa(t1, std::move(b));
+        medio::producto(t1, B, medio::directa(t1, std::move(gb)), p);
+        b = medio::inversa(t1, std::move(B), p);
         std::vector<Elem> q(d1);
         for (std::size_t i = 0; i < d1; ++i) q[i] = b[d1 - 1 - i];
 
@@ -1549,12 +1674,9 @@ public:
         const std::size_t N2 = std::size_t(1) << l2;
         const auto tp2 = fft::tablas_sin_rng(K, l2);
         const auto& t2 = *tp2;
-        std::vector<W> x = medio::pliega(o.c_.data(), o.c_.size(), N2, p);
-        std::vector<W> y = medio::pliega(q.data(), q.size(), N2, p);
-        medio::directa(t2, x);
-        medio::directa(t2, y);
-        medio::producto(x, y, p);
-        medio::inversa(t2, x);
+        medio::Esp X = medio::directa(t2, medio::pliega(o.c_.data(), o.c_.size(), N2, p));
+        medio::producto(t2, X, medio::directa(t2, medio::pliega(q.data(), q.size(), N2, p)), p);
+        const std::vector<W> x = medio::inversa(t2, std::move(X), p);
         std::vector<W> r = medio::pliega(c_.data(), m1, N2, p);
         r.resize(n);
         for (std::size_t i = 0; i < n; ++i) r[i] = K.sub(r[i], x[i]);
@@ -1571,7 +1693,8 @@ public:
         if constexpr (fft::NativeWordField<Field>) {
             // Fase 6: resto módulo x^N - 1 si la NTT ya está disponible (sin generador).
             const std::size_t n = o.c_.size() - 1;
-            if (d1 >= medio::kMin && n >= medio::kMin && ntt_sin_rng(K, 2 * d1 - 1) && ntt_sin_rng(K, n))
+            const std::size_t mn = medio::minimo(K.modulus64());
+            if (d1 >= mn && n >= mn && ntt_sin_rng(K, 2 * d1 - 1) && ntt_sin_rng(K, n))
                 return divmod_with_inverse_medio(o, ginv);
         }
         std::vector<Elem> frev;
@@ -2308,7 +2431,8 @@ public:
             const bool newton = d1 <= nn && prefer_newton(m_.field(), nn, d1, true);
             if constexpr (fft::NativeWordField<Field>) {
                 // Fase 6: con la NTT ya disponible, transformadas precalculadas.
-                if (newton && d1 >= medio::kMin && ntt_sin_rng(m_.field(), 2 * d1 - 1) && ntt_sin_rng(m_.field(), nn)) {
+                if (newton && d1 >= medio::minimo(m_.field().modulus64()) && ntt_sin_rng(m_.field(), 2 * d1 - 1) &&
+                    ntt_sin_rng(m_.field(), nn)) {
                     if (inv_.empty()) inv_ = inverse_series(m_.field(), reversed_head(m_, nn), nn);
                     return reduce_ntt(a, d1);
                 }
@@ -2422,14 +2546,14 @@ public:
             const std::size_t da = a.c_.size() - 1;
             std::vector<W> b(N1, 0);
             for (std::size_t i = 0; i < d1; ++i) b[i] = a.c_[da - i];
-            medio::directa(t1, b);
-            medio::aplica(R.g[l1], b, p);
-            medio::inversa(t1, b);
+            medio::Esp B = medio::directa(t1, std::move(b));
+            medio::aplica(R.g[l1], B, p);
+            b = medio::inversa(t1, std::move(B), p);
             std::vector<W> y(N2, 0);  // q, d1 <= n <= N2 coeficientes
             for (std::size_t i = 0; i < d1; ++i) y[i] = b[d1 - 1 - i];
-            medio::directa(t2, y);
-            medio::aplica(R.m, y, p);
-            medio::inversa(t2, y);
+            medio::Esp Y = medio::directa(t2, std::move(y));
+            medio::aplica(R.m, Y, p);
+            y = medio::inversa(t2, std::move(Y), p);
             std::vector<W> r = medio::pliega(a.c_.data(), a.c_.size(), N2, p);
             r.resize(n);
             for (std::size_t i = 0; i < n; ++i) r[i] = K.sub(r[i], y[i]);
@@ -2607,11 +2731,11 @@ public:
             const Field& K = red_.modulus().field();
             if (x.is_zero() || F.len == 0) return zero(K);
             const auto& t = *F.tab;  // las tablas con las que se transformó F (fase 7)
-            std::vector<medio::W> v(F.w.size(), 0);
+            std::vector<medio::W> v(F.size(), 0);
             std::copy(x.c_.begin(), x.c_.end(), v.begin());
-            medio::directa(t, v);
-            medio::aplica(F, v, K.modulus64());
-            medio::inversa(t, v);
+            medio::Esp V = medio::directa(t, std::move(v));
+            medio::aplica(F, V, K.modulus64());
+            v = medio::inversa(t, std::move(V), K.modulus64());
             v.resize(x.c_.size() + F.len - 1);
             return red_.reduce(Poly(K, std::move(v)));
         }
@@ -3672,9 +3796,9 @@ private:
         const auto fa = hgcdw::directa(t, a.c_, n, p), fb = hgcdw::directa(t, b.c_, n, p);
         const auto f00 = hgcdw::directa(t, M.m00.c_, n, p), f01 = hgcdw::directa(t, M.m01.c_, n, p);
         const auto f10 = hgcdw::directa(t, M.m10.c_, n, p), f11 = hgcdw::directa(t, M.m11.c_, n, p);
-        std::vector<euclides::W> na, nb;
-        hgcdw::fma2(na, f00, fa, f01, fb, p);
-        hgcdw::fma2(nb, f10, fa, f11, fb, p);
+        medio::Esp na, nb;
+        hgcdw::fma2(t, na, f00, fa, f01, fb, p);
+        hgcdw::fma2(t, nb, f10, fa, f11, fb, p);
         Poly ra(K, hgcdw::final_(t, na, M.m00.c_, a.c_, M.m01.c_, b.c_, p));
         Poly rb(K, hgcdw::final_(t, nb, M.m10.c_, a.c_, M.m11.c_, b.c_, p));
         a = std::move(ra);
@@ -3700,11 +3824,11 @@ private:
         const auto a10 = hgcdw::directa(t, A.m10.c_, n, p), a11 = hgcdw::directa(t, A.m11.c_, n, p);
         const auto b00 = hgcdw::directa(t, B.m00.c_, n, p), b01 = hgcdw::directa(t, B.m01.c_, n, p);
         const auto b10 = hgcdw::directa(t, B.m10.c_, n, p), b11 = hgcdw::directa(t, B.m11.c_, n, p);
-        std::vector<euclides::W> c00, c01, c10, c11;
-        hgcdw::fma2(c00, a00, b00, a01, b10, p);
-        hgcdw::fma2(c01, a00, b01, a01, b11, p);
-        hgcdw::fma2(c10, a10, b00, a11, b10, p);
-        hgcdw::fma2(c11, a10, b01, a11, b11, p);
+        medio::Esp c00, c01, c10, c11;
+        hgcdw::fma2(t, c00, a00, b00, a01, b10, p);
+        hgcdw::fma2(t, c01, a00, b01, a01, b11, p);
+        hgcdw::fma2(t, c10, a10, b00, a11, b10, p);
+        hgcdw::fma2(t, c11, a10, b01, a11, b11, p);
         return {Poly(K, hgcdw::final_(t, c00, A.m00.c_, B.m00.c_, A.m01.c_, B.m10.c_, p)),
                 Poly(K, hgcdw::final_(t, c01, A.m00.c_, B.m01.c_, A.m01.c_, B.m11.c_, p)),
                 Poly(K, hgcdw::final_(t, c10, A.m10.c_, B.m00.c_, A.m11.c_, B.m10.c_, p)),
@@ -3735,13 +3859,13 @@ private:
         const auto fa = hgcdw::directa(t, a.c_, n, p), fb = hgcdw::directa(t, b.c_, n, p);
         const auto q00 = hgcdw::directa(t, Q.m00.c_, n, p), q01 = hgcdw::directa(t, Q.m01.c_, n, p);
         const auto q10 = hgcdw::directa(t, Q.m10.c_, n, p), q11 = hgcdw::directa(t, Q.m11.c_, n, p);
-        std::vector<euclides::W> na, nb, c00, c01, c10, c11;
-        hgcdw::fma2(na, s00, fa, s01, fb, p);
-        hgcdw::fma2(nb, s10, fa, s11, fb, p);
-        hgcdw::fma2(c00, s00, q00, s01, q10, p);
-        hgcdw::fma2(c01, s00, q01, s01, q11, p);
-        hgcdw::fma2(c10, s10, q00, s11, q10, p);
-        hgcdw::fma2(c11, s10, q01, s11, q11, p);
+        medio::Esp na, nb, c00, c01, c10, c11;
+        hgcdw::fma2(t, na, s00, fa, s01, fb, p);
+        hgcdw::fma2(t, nb, s10, fa, s11, fb, p);
+        hgcdw::fma2(t, c00, s00, q00, s01, q10, p);
+        hgcdw::fma2(t, c01, s00, q01, s01, q11, p);
+        hgcdw::fma2(t, c10, s10, q00, s11, q10, p);
+        hgcdw::fma2(t, c11, s10, q01, s11, q11, p);
         Poly ra(K, hgcdw::final_(t, na, S.m00.c_, a.c_, S.m01.c_, b.c_, p));
         Poly rb(K, hgcdw::final_(t, nb, S.m10.c_, a.c_, S.m11.c_, b.c_, p));
         a = std::move(ra);
@@ -3943,8 +4067,51 @@ private:
     //     (F_9: 96 / 512; F_256: 32 / 128; F_(3^30): 32 / 64); con p mayor
     //     (F_((2^61-1)^2)): 384 / 1024.
     static constexpr std::size_t kNunca = static_cast<std::size_t>(-1);
+    // Fase 9.  Fp64 con p < 2^30, NTT para los dos tamaños y AVX2 (las
+    //     transformadas fijas van por el camino de 32 bits, medio::carriles32).
+    //     bench/calibra_newton32.cpp compilado dos veces (NTT forzada y NTT
+    //     desactivada), i5-1145G7, divisor de grado n y dividendo de grado
+    //     2n - 2; cociente de tiempos sin NTT / con NTT:
+    //       - amortizada (Reducer::reduce).  Lo que cuesta la alternativa
+    //         depende de si la escolar acumula en 64 bits (Fp64::acc64_cabe):
+    //         F_998244353 (solo hasta 18 términos): 0,70x a n = 16, 1,24x a 20,
+    //         1,61x a 24, 2,5x a 32, 4,8x a 64 y 9,7x a 128.  F_469762049 (hasta
+    //         83 términos) y F_65537 (siempre): 1,02x a 32, 1,03-1,11x a 40,
+    //         1,5-1,6x a 48 y 2,2-2,4x a 64.  Con p <= 2^16 y n <= 384 la
+    //         alternativa es la tabla del Reducer (fase 8), que gana hasta
+    //         n = 192 (F_12289 y F_7681: 0,79-0,85x a 128, 0,90-1,00x a 192,
+    //         1,17-1,24x a 224 y 1,4-1,6x a 256).  Umbrales sobre small (que
+    //         en esa medida vale n - 1): 200 con tabla, 40 si la escolar
+    //         acumula en 64 bits y 20 si no.
+    //       - aislada (divmod).  F_998244353: 0,88x a 56, 1,08x a 64, 1,10x a
+    //         80, 1,52x a 96 y 2,4x a 128.  F_469762049: 0,51x a 80 y 1,47x a
+    //         96 (desde 84 términos ya no acumula en 64 bits).  F_65537, F_12289
+    //         y F_7681: 0,87-0,93x a 112, 1,06-1,14x a 128 y 1,4-1,5x a 192.
+    //         Umbrales sobre small: 124 si la escolar acumula en 64 bits y 72
+    //         si no.
+    //     Hasta la fase 8 estos cuerpos usaban 112 / 224 (80 / 384 con
+    //     p < 2^16) y el suelo general de 32.
+#ifdef ALCP_NEWTON32
+    static constexpr std::size_t kNewton32Amort = ALCP_NEWTON32_AMORT;  // solo para calibrar
+    static constexpr std::size_t kNewton32 = ALCP_NEWTON32;
+#endif
     static bool prefer_newton(const Field& K, std::size_t n, std::size_t d1, bool amortizado = false) {
         const std::size_t small = std::min(n, d1);
+        if constexpr (std::is_same_v<Field, Fp64>) {
+            // (La NTT debe existir para el cociente, 2·small, y para el resto,
+            // n: si no, Reducer y divmod no usarían las transformadas fijas.)
+            if (medio::carriles32(K.modulus64()) && fft::fft_exponent(K, 2 * small) >= 0 &&
+                fft::fft_exponent(K, n) >= 0) {
+#ifdef ALCP_NEWTON32
+                return small >= (amortizado ? kNewton32Amort : kNewton32);
+#else
+                const bool barata = K.acc64_cabe(small + 1);  // la escolar acumula en 64 bits
+                if (!amortizado) return small >= (barata ? 124 : 72);
+                if (tabla::aplicable(K, n)) return small >= 200;
+                return small >= (barata ? 40 : 20);
+#endif
+            }
+        }
         if (small < 32) return false;  // por debajo, la escolar gana en todos los cuerpos medidos
         const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
         std::size_t umbral = kNunca;
