@@ -1088,7 +1088,35 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 
 // Tamaño de transformada a partir del cual las dos transformadas directas de
 // convolve van en hilos distintos (camino en palabras / multi-limb).
-inline constexpr std::size_t kParWordMin = std::size_t(1) << 13;
+// Fase 9: kParWordMin era 2^13 desde la fase 3, calibrado con la NTT escalar
+// radix 2.  Cada std::async(std::launch::async) crea un hilo (79 µs por tarea
+// medidos en un i5-1145G7 con Windows), más de lo que tarda una transformada
+// radix 4 de 2^13 puntos, y varias veces lo que tarda la AVX2: con 2^13
+// puntos el producto con hilos era 2,6x MÁS LENTO que con uno solo en el
+// camino AVX2 (131 frente a 51 µs) y 1,3x en el radix 4 (272 frente a 208).
+// Barrido de 2^12 a 2^20 (bench/calibra_hilos.cpp, 4 núcleos, mínimo de 9
+// repeticiones), con hilos frente a ALCP_THREADS=1.  Dos tandas
+// (bench/results/fase9/calibra_hilos.txt): la primera con el portátil en
+// reposo (2 pasadas) y la segunda (5 pasadas) tras unos 40 minutos de carga,
+// con los mismos tiempos de un hilo pero los de dos hilos un 20-30 % peores:
+//   * radix 4 (p = 29·2^57 + 1): 0,70-0,76x a 2^13, 0,81-0,91x a 2^14,
+//     0,92-1,04x a 2^15; desde 2^16, 1,20-1,39x en reposo, y en caliente
+//     0,92x a 2^16, 0,97x a 2^17 y 1,08-1,18x desde 2^18.  El umbral pasa a
+//     2^16 (el cruce en reposo; en caliente pierde un 3-8 % en 2^16 y 2^17);
+//   * AVX2 (kParWord32Min, p = 998244353): 0,39x a 2^13, 0,57-0,66x a 2^14,
+//     0,73-0,81x a 2^15, 0,78-0,85x a 2^16, 0,99-1,04x a 2^17 y 1,08-1,17x
+//     a 2^18 y 2^19 en las dos tandas: 2^18.
+// Con más núcleos o hilos más baratos el cruce puede bajar algo; quedarse
+// corto cuesta como mucho ese 1,2x en productos enormes, y pasarse costaba
+// 2-3x en los de grado 2000-8000 (docs/optimizacion/investigacion-fase9.md).
+// El resultado no depende del número de hilos.
+#ifdef ALCP_PAR_WORD_MIN  // solo para calibrar (bench/calibra_hilos.cpp)
+inline constexpr std::size_t kParWordMin = ALCP_PAR_WORD_MIN;
+inline constexpr std::size_t kParWord32Min = ALCP_PAR_WORD_MIN;
+#else
+inline constexpr std::size_t kParWordMin = std::size_t(1) << 16;
+inline constexpr std::size_t kParWord32Min = std::size_t(1) << 18;
+#endif
 inline constexpr std::size_t kParLimbMin = std::size_t(1) << 9;
 // Fase 11: tamaño de transformada desde el que las dos transformadas directas
 // de un cuerpo de elementos baratos (FpN) van en paralelo: con 4096 puntos una
@@ -1122,7 +1150,7 @@ std::vector<Elem> convolve_word(const FFTTables<Elem>& t, const std::vector<Elem
         } else {
             std::vector<u32> wb(n, 0);
             for (std::size_t i = 0; i < B.size(); ++i) wb[i] = static_cast<u32>(word::to_word(B[i]));
-            if (n >= kParWordMin && par::max_threads() > 1) {
+            if (n >= kParWord32Min && par::max_threads() > 1) {
                 auto fb = std::async(std::launch::async, [&] { word::avx2::dif(T, wb.data(), n); });
                 word::avx2::dif(T, wa.data(), n);
                 fb.get();
