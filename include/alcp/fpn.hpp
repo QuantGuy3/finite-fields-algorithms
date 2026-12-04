@@ -169,11 +169,7 @@ public:
 
     // ¿Es p del rango de FpN<N>?  Solo el tamaño; la primalidad la comprueba
     // el constructor.
-    static bool fits(const BigInt& p) {
-        if (sgn(p) <= 0) return false;
-        const std::size_t b = bit_length(p);
-        return b >= kMinBits && b <= kMaxBits;
-    }
+    static bool fits(const BigInt& p) { return detail::bits_entre(p, kMinBits, kMaxBits); }
 
     explicit FpN(BigInt p) : pbig_(std::move(p)) {
         // Mismo mensaje y misma excepción que Fp para un p no primo.
@@ -291,12 +287,8 @@ public:
     // a^k para cualquier entero k (negativo -> inverso primero; 0^k con k < 0
     // lanza alcp::division_by_zero).
     Elem pow(const Elem& a, const BigInt& k) const {
-        if (sgn(k) < 0) {
-            if (is_zero(a)) throw division_by_zero("0 is not invertible in F_p");
-            const BigInt mk_ = -k;
-            return pow_nonneg(inv(a), mk_.get_mpz_t());
-        }
-        return pow_nonneg(a, k.get_mpz_t());
+        return detail::pow_entero(*this, a, k,
+                                  [this](const Elem& b, const BigInt& e) { return pow_nonneg(b, e.get_mpz_t()); });
     }
 
     // --- acumulación perezosa (ganchos opcionales, ver field.hpp) -----------
@@ -628,11 +620,7 @@ public:
 
     // ¿Es p del rango de FpN2 (63 a 128 bits)?  Solo el tamaño; la primalidad
     // la comprueba el constructor.
-    static bool fits(const BigInt& p) {
-        if (sgn(p) <= 0) return false;
-        const std::size_t b = bit_length(p);
-        return b >= kMinBits && b <= kMaxBits;
-    }
+    static bool fits(const BigInt& p) { return detail::bits_entre(p, kMinBits, kMaxBits); }
 
     explicit FpN(BigInt p) : pbig_(std::move(p)) {
         // Mismo mensaje y misma excepción que Fp para un p no primo.
@@ -746,12 +734,8 @@ public:
     // a^k para cualquier entero k (negativo -> inverso primero; 0^k con k < 0
     // lanza alcp::division_by_zero), por cuadrados y productos sucesivos.
     Elem pow(const Elem& a, const BigInt& k) const {
-        if (sgn(k) < 0) {
-            if (is_zero(a)) throw division_by_zero("0 is not invertible in F_p");
-            const BigInt mk_ = -k;
-            return pow_nonneg(inv(a), mk_.get_mpz_t());
-        }
-        return pow_nonneg(a, k.get_mpz_t());
+        return detail::pow_entero(*this, a, k,
+                                  [this](const Elem& b, const BigInt& e) { return pow_nonneg(b, e.get_mpz_t()); });
     }
 
     // --- acumulación perezosa (ganchos opcionales, ver field.hpp) -----------

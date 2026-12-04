@@ -243,16 +243,8 @@ public:
     }
 
     Elem pow(const Elem& a, const BigInt& k) const {
-        Elem base = a;
-        BigInt e = k;
-        if (e < 0) { base = inv(base); e = -e; }
-        Elem result = one();
-        while (e > 0) {
-            if (mpz_odd_p(e.get_mpz_t())) result = mul(result, base);
-            e >>= 1;
-            if (e > 0) base = mul(base, base);
-        }
-        return result;
+        return detail::pow_entero(*this, a, k,
+                                  [this](const Elem& b, const BigInt& e) { return detail::pow_binaria(*this, b, e); });
     }
     // Invertir 0 (también pow(0, k) con k < 0) lanza alcp::division_by_zero.
     // Fase 4: algoritmo de Euclides extendido en F_p[t] sobre (g, a).  Como g
@@ -394,10 +386,7 @@ public:
     }
 
     // --- FFT support --------------------------------------------------------
-    unsigned long fft_capacity() const {
-        if (q_ == 2) return 0;
-        return v2(q_ - 1);
-    }
+    unsigned long fft_capacity() const { return detail::fft_capacidad(q_); }
     const Elem& fft_base_root() const {
         if (!base_root_ready_) {
             unsigned long cap = fft_capacity();
