@@ -23,6 +23,8 @@
 // base que guarda Fq) sin duplicar las tablas.
 #pragma once
 
+#include "vec_corto.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -40,6 +42,15 @@ namespace fft {
 // ningún resultado: el reparto entre hilos no afecta a los valores.
 template <class Elem>
 inline constexpr bool elem_barato = false;
+// ¿Es Elem un elemento de F_q sobre Fp64 (un vector de palabras)?  Son los que
+// llevan el bloque mediano en las etapas paralelas de la FFT genérica
+// (kParChunk en fft.hpp).  Fase 15: también con su tipo nuevo, VecCorto.
+template <class Elem>
+inline constexpr bool elem_medio = false;
+template <>
+inline constexpr bool elem_medio<std::vector<std::uint64_t>> = true;
+template <std::size_t C>
+inline constexpr bool elem_medio<VecCorto<std::uint64_t, C>> = true;
 }  // namespace fft
 
 // Copia en palabras de máquina de los MISMOS twiddles, para F_p con p < 2^62

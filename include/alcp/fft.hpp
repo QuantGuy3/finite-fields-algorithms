@@ -969,6 +969,8 @@ namespace detail {
 // Con elementos de F_q sobre Fp64 (vector de palabras) cada operación es
 // barata y está dominada por la reserva de memoria del vector resultado, que
 // escala mal con muchos hilos: se usa el mismo bloque que con BigInt.
+// (Fase 15: esos elementos ya no reservan memoria, pero el bloque se deja
+// igual: fft::elem_medio los reconoce con su tipo nuevo.)
 // Fase 11: con elementos baratos (FpN: una mariposa son ~35 ns) el bloque de
 // 32 creaba 16 hilos por etapa para 9 µs de trabajo cada uno, y el producto
 // con FFT de FpN<4> iba 2,2 veces más lento que el de Fp con su NTT
@@ -977,7 +979,7 @@ namespace detail {
 template <class Elem>
 inline constexpr std::size_t kParChunk =
     elem_barato<Elem> ? 8192
-                      : ((std::is_same_v<Elem, BigInt> || std::is_same_v<Elem, std::vector<std::uint64_t>>) ? 1024 : 32);
+                      : ((std::is_same_v<Elem, BigInt> || elem_medio<Elem>) ? 1024 : 32);
 
 template <class Field>
 void butterflies(const Field& K, typename Field::Elem* a, std::size_t n,
