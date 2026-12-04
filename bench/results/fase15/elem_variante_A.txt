@@ -1,0 +1,255 @@
+elemento de Fq64: 72 bytes (en línea hasta 8 coeficientes); de FqN2: 72; de FqN3: 56; de FqN4: 72
+
+== Fq64 F_((2^61-1)^2) ==
+  add de elementos                   vector         36.0 ns   en línea          7.2 ns    5.04x
+  mul de elementos                   vector         62.4 ns   en línea         32.8 ns    1.90x
+  inv de elementos                   vector        360.5 ns   en línea        331.7 ns    1.09x
+  suma de grado 32                   vector       1028.9 ns   en línea        245.2 ns    4.20x
+  producto 4 x 4                     vector        764.0 ns   en línea        559.3 ns    1.37x
+  producto 16 x 16                   vector       4275.6 ns   en línea       3355.1 ns    1.27x
+  producto 64 x 64                   vector      33599.3 ns   en línea      30211.4 ns    1.11x
+  producto 512 x 512                 vector   10179158.5 ns   en línea   10076833.3 ns    1.01x
+  divmod 16 / 8                      vector      75212.6 ns   en línea      47018.1 ns    1.60x
+  divmod 64 / 32                     vector     390496.6 ns   en línea     248016.9 ns    1.57x
+  gcd de grado 8                     vector     117186.4 ns   en línea      63609.3 ns    1.84x
+  gcd_ext de grado 8                 vector     197200.4 ns   en línea     124529.3 ns    1.58x
+  gcd de grado 32                    vector     942480.4 ns   en línea     498550.0 ns    1.89x
+  gcd_ext de grado 32                vector     150125.2 ns   en línea      82350.3 ns    1.82x
+  gcd de grado 128                   vector     657109.8 ns   en línea     379322.0 ns    1.73x
+  gcd_ext de grado 128               vector   41856100.0 ns   en línea   30337400.0 ns    1.38x
+  pow_mod x^q, módulo de grado 16   vector   17680250.0 ns   en línea   10746433.3 ns    1.65x
+  is_irreducible de grado 12         vector   10779475.0 ns   en línea    8511050.0 ns    1.27x
+  factor de grado 12                 vector   18434450.0 ns   en línea   12165225.0 ns    1.52x
+
+== Fq64 F_(101^3) ==
+  add de elementos                   vector        729.8 ns   en línea        110.2 ns    6.62x
+  mul de elementos                   vector       1511.6 ns   en línea        842.6 ns    1.79x
+  inv de elementos                   vector        288.7 ns   en línea        254.0 ns    1.14x
+  suma de grado 32                   vector       1046.0 ns   en línea        252.8 ns    4.14x
+  producto 4 x 4                     vector        799.9 ns   en línea        591.5 ns    1.35x
+  producto 16 x 16                   vector       4516.9 ns   en línea       3617.5 ns    1.25x
+  producto 64 x 64                   vector      11913.3 ns   en línea       8130.1 ns    1.47x
+  producto 512 x 512                 vector     145739.4 ns   en línea     114236.0 ns    1.28x
+  divmod 16 / 8                      vector       3530.7 ns   en línea       2423.5 ns    1.46x
+  divmod 64 / 32                     vector      17912.1 ns   en línea      14998.5 ns    1.19x
+  gcd de grado 8                     vector       6162.5 ns   en línea       3328.2 ns    1.85x
+  gcd_ext de grado 8                 vector      11980.2 ns   en línea       7312.3 ns    1.64x
+  gcd de grado 32                    vector      54705.9 ns   en línea      31444.2 ns    1.74x
+  gcd_ext de grado 32                vector     153045.0 ns   en línea      95848.3 ns    1.60x
+  gcd de grado 128                   vector     770754.8 ns   en línea     501035.7 ns    1.54x
+  gcd_ext de grado 128               vector    2260013.3 ns   en línea    1534947.8 ns    1.47x
+  pow_mod x^q, módulo de grado 16   vector     129478.5 ns   en línea      92169.0 ns    1.40x
+  is_irreducible de grado 12         vector     162912.6 ns   en línea     104950.3 ns    1.55x
+  factor de grado 12                 vector     561732.2 ns   en línea     399210.8 ns    1.41x
+
+== Fq64 F_(1000003^4) ==
+  add de elementos                   vector         37.9 ns   en línea          7.5 ns    5.08x
+  mul de elementos                   vector         90.8 ns   en línea         62.7 ns    1.45x
+  inv de elementos                   vector        445.3 ns   en línea        410.1 ns    1.09x
+  suma de grado 32                   vector       1057.2 ns   en línea        283.8 ns    3.73x
+  producto 4 x 4                     vector        937.7 ns   en línea        717.2 ns    1.31x
+  producto 16 x 16                   vector       5978.3 ns   en línea       5090.9 ns    1.17x
+  producto 64 x 64                   vector      27647.8 ns   en línea      23904.3 ns    1.16x
+  producto 512 x 512                 vector     426060.0 ns   en línea     396344.6 ns    1.07x
+  divmod 16 / 8                      vector       4199.2 ns   en línea       3246.7 ns    1.29x
+  divmod 64 / 32                     vector      23368.4 ns   en línea      20736.6 ns    1.13x
+  gcd de grado 8                     vector       7404.7 ns   en línea       4556.1 ns    1.63x
+  gcd_ext de grado 8                 vector      14025.6 ns   en línea       9808.0 ns    1.43x
+  gcd de grado 32                    vector      65265.6 ns   en línea      44399.7 ns    1.47x
+  gcd_ext de grado 32                vector     176955.0 ns   en línea     130664.0 ns    1.35x
+  gcd de grado 128                   vector     864682.9 ns   en línea     623014.5 ns    1.39x
+  gcd_ext de grado 128               vector    2554776.9 ns   en línea    1856955.6 ns    1.38x
+  pow_mod x^q, módulo de grado 16   vector     779870.0 ns   en línea     625070.7 ns    1.25x
+  is_irreducible de grado 8          vector     356823.4 ns   en línea     231893.9 ns    1.54x
+  factor de grado 8                  vector    1235614.3 ns   en línea     845717.1 ns    1.46x
+
+== Fq64 F_(65537^8) ==
+  add de elementos                   vector         42.9 ns   en línea          8.8 ns    4.90x
+  mul de elementos                   vector        202.6 ns   en línea        187.2 ns    1.08x
+  inv de elementos                   vector       1577.6 ns   en línea       1519.6 ns    1.04x
+  suma de grado 32                   vector       1116.6 ns   en línea        298.7 ns    3.74x
+  producto 4 x 4                     vector       1679.3 ns   en línea       1477.1 ns    1.14x
+  producto 16 x 16                   vector      14219.8 ns   en línea      13134.3 ns    1.08x
+  producto 64 x 64                   vector      61469.2 ns   en línea      57818.4 ns    1.06x
+  producto 512 x 512                 vector     809352.3 ns   en línea     775748.8 ns    1.04x
+  divmod 16 / 8                      vector       7986.5 ns   en línea       6964.1 ns    1.15x
+  divmod 64 / 32                     vector      57298.0 ns   en línea      54810.1 ns    1.05x
+  gcd de grado 8                     vector      14903.3 ns   en línea      13022.7 ns    1.14x
+  gcd_ext de grado 8                 vector      29967.8 ns   en línea      28482.8 ns    1.05x
+  gcd de grado 32                    vector     152096.0 ns   en línea     146188.8 ns    1.04x
+  gcd_ext de grado 32                vector     426827.6 ns   en línea     425915.8 ns    1.00x
+  gcd de grado 128                   vector    2130487.5 ns   en línea    2067641.2 ns    1.03x
+  gcd_ext de grado 128               vector    6081140.0 ns   en línea    5880066.7 ns    1.03x
+  pow_mod x^q, módulo de grado 16   vector    3184609.1 ns   en línea    2821691.7 ns    1.13x
+  is_irreducible de grado 6          vector     751023.4 ns   en línea     626907.4 ns    1.20x
+  factor de grado 6                  vector     869000.0 ns   en línea     733700.0 ns    1.18x
+
+== Fq64 F_(65537^9), montón ==
+  add de elementos                   vector         44.2 ns   en línea         35.8 ns    1.24x
+  mul de elementos                   vector        230.7 ns   en línea        242.3 ns    0.95x
+  inv de elementos                   vector       1914.3 ns   en línea       1876.7 ns    1.02x
+  suma de grado 32                   vector       1132.2 ns   en línea       1159.3 ns    0.98x
+  producto 4 x 4                     vector       1897.5 ns   en línea       1904.3 ns    1.00x
+  producto 16 x 16                   vector      17231.7 ns   en línea      17241.3 ns    1.00x
+  producto 64 x 64                   vector      70808.6 ns   en línea      70844.7 ns    1.00x
+  producto 512 x 512                 vector    1007905.6 ns   en línea    1004679.4 ns    1.00x
+  divmod 16 / 8                      vector       9159.0 ns   en línea       9294.7 ns    0.99x
+  divmod 64 / 32                     vector      69426.1 ns   en línea      69687.3 ns    1.00x
+  gcd de grado 8                     vector      17126.5 ns   en línea      18277.3 ns    0.94x
+  gcd_ext de grado 8                 vector      34870.3 ns   en línea      38399.6 ns    0.91x
+  gcd de grado 32                    vector     178452.7 ns   en línea     198663.1 ns    0.90x
+  gcd_ext de grado 32                vector     492587.3 ns   en línea     555660.9 ns    0.89x
+  gcd de grado 128                   vector    2450700.0 ns   en línea    2709933.3 ns    0.90x
+  gcd_ext de grado 128               vector    6960100.0 ns   en línea    7601250.0 ns    0.92x
+  pow_mod x^q, módulo de grado 16   vector    4464962.5 ns   en línea    4220150.0 ns    1.06x
+  is_irreducible de grado 6          vector     987411.8 ns   en línea     956163.9 ns    1.03x
+  factor de grado 6                  vector    1572890.9 ns   en línea    1507090.9 ns    1.04x
+
+== FqSwar F_(7^4) ==
+  add de elementos                   vector         38.0 ns   en línea          7.6 ns    4.98x
+  mul de elementos                   vector         99.3 ns   en línea         67.8 ns    1.46x
+  inv de elementos                   vector        217.9 ns   en línea        191.9 ns    1.14x
+  suma de grado 32                   vector       1053.7 ns   en línea        281.4 ns    3.74x
+  producto 4 x 4                     vector        885.6 ns   en línea        707.5 ns    1.25x
+  producto 16 x 16                   vector       2163.0 ns   en línea       1495.1 ns    1.45x
+  producto 64 x 64                   vector      10367.1 ns   en línea       7762.0 ns    1.34x
+  producto 512 x 512                 vector     113900.0 ns   en línea      88040.3 ns    1.29x
+  divmod 16 / 8                      vector       4364.7 ns   en línea       3385.0 ns    1.29x
+  divmod 64 / 32                     vector      32216.4 ns   en línea      30189.5 ns    1.07x
+  gcd de grado 8                     vector       8569.1 ns   en línea       5710.0 ns    1.50x
+  gcd_ext de grado 8                 vector      16981.7 ns   en línea      12375.0 ns    1.37x
+  gcd de grado 32                    vector      73964.8 ns   en línea      52857.9 ns    1.40x
+  gcd_ext de grado 32                vector     186554.0 ns   en línea     136642.4 ns    1.37x
+  gcd de grado 128                   vector     925246.2 ns   en línea     689529.4 ns    1.34x
+  gcd_ext de grado 128               vector    2647623.1 ns   en línea    2008455.6 ns    1.32x
+  pow_mod x^q, módulo de grado 16   vector     129572.7 ns   en línea     103046.6 ns    1.26x
+  is_irreducible de grado 16         vector     577565.0 ns   en línea     451028.2 ns    1.28x
+  factor de grado 16                 vector     980414.3 ns   en línea     784873.2 ns    1.25x
+
+== FqSwar F_(3^30), montón ==
+  add de elementos                   vector         62.5 ns   en línea         48.5 ns    1.29x
+  mul de elementos                   vector        412.0 ns   en línea        407.3 ns    1.01x
+  inv de elementos                   vector       1443.5 ns   en línea       1465.0 ns    0.99x
+  suma de grado 32                   vector       1546.2 ns   en línea       1621.5 ns    0.95x
+  producto 4 x 4                     vector       3561.8 ns   en línea       3533.2 ns    1.01x
+  producto 16 x 16                   vector      16938.1 ns   en línea      17296.6 ns    0.98x
+  producto 64 x 64                   vector      71693.5 ns   en línea      73964.0 ns    0.97x
+  producto 512 x 512                 vector     657886.5 ns   en línea     740826.4 ns    0.89x
+  divmod 16 / 8                      vector     245088.7 ns   en línea     236538.0 ns    1.04x
+  divmod 64 / 32                     vector    2657305.6 ns   en línea    2567250.0 ns    1.04x
+  gcd de grado 8                     vector     524645.7 ns   en línea     532816.0 ns    0.98x
+  gcd_ext de grado 8                 vector     950300.0 ns   en línea     881335.9 ns    1.08x
+  gcd de grado 32                    vector    6108700.0 ns   en línea    6195120.0 ns    0.99x
+  gcd_ext de grado 32                vector   11486950.0 ns   en línea   12697800.0 ns    0.90x
+  gcd de grado 128                   vector    6667437.5 ns   en línea    6086260.0 ns    1.10x
+  gcd_ext de grado 128               vector   11818800.0 ns   en línea   11942233.3 ns    0.99x
+  pow_mod x^q, módulo de grado 16   vector    2912908.3 ns   en línea    2931516.7 ns    0.99x
+  is_irreducible de grado 5          vector     580396.4 ns   en línea     555118.0 ns    1.05x
+  factor de grado 5                  vector     882367.5 ns   en línea     855309.8 ns    1.03x
+
+== FqN2 F_((2^127-1)^2) ==
+  add de elementos                   vector         43.4 ns   en línea         10.5 ns    4.11x
+  mul de elementos                   vector         95.8 ns   en línea         63.9 ns    1.50x
+  inv de elementos                   vector       1641.5 ns   en línea       1599.7 ns    1.03x
+  suma de grado 32                   vector       1136.2 ns   en línea        269.9 ns    4.21x
+  producto 4 x 4                     vector       1111.6 ns   en línea        906.0 ns    1.23x
+  producto 16 x 16                   vector       9878.0 ns   en línea      10794.7 ns    0.92x
+  producto 64 x 64                   vector      75970.3 ns   en línea      72220.7 ns    1.05x
+  producto 512 x 512                 vector     963216.2 ns   en línea     933055.3 ns    1.03x
+  divmod 16 / 8                      vector       5705.4 ns   en línea       4501.1 ns    1.27x
+  divmod 64 / 32                     vector      30472.5 ns   en línea      27010.0 ns    1.13x
+  gcd de grado 8                     vector      10419.8 ns   en línea       7439.3 ns    1.40x
+  gcd_ext de grado 8                 vector      18678.1 ns   en línea      13059.5 ns    1.43x
+  gcd de grado 32                    vector      81914.9 ns   en línea      57150.4 ns    1.43x
+  gcd_ext de grado 32                vector     217125.0 ns   en línea     155292.8 ns    1.40x
+  gcd de grado 128                   vector    1065228.1 ns   en línea     771367.4 ns    1.38x
+  gcd_ext de grado 128               vector    3033850.0 ns   en línea    2206613.3 ns    1.37x
+  pow_mod x^q, módulo de grado 16   vector    3228680.0 ns   en línea    2796641.7 ns    1.15x
+  is_irreducible de grado 8          vector    1227278.6 ns   en línea     850768.3 ns    1.44x
+  factor de grado 8                  vector    1390576.0 ns   en línea     994605.6 ns    1.40x
+
+== FqN2 F_((2^127-1)^4) ==
+  add de elementos                   vector         52.2 ns   en línea         16.3 ns    3.21x
+  mul de elementos                   vector        198.9 ns   en línea        171.2 ns    1.16x
+  inv de elementos                   vector       3577.2 ns   en línea       3523.7 ns    1.02x
+  suma de grado 32                   vector       1153.0 ns   en línea        309.3 ns    3.73x
+  producto 4 x 4                     vector       2235.9 ns   en línea       2043.1 ns    1.09x
+  producto 16 x 16                   vector      20625.9 ns   en línea      19478.8 ns    1.06x
+  producto 64 x 64                   vector     235987.3 ns   en línea     231367.1 ns    1.02x
+  producto 512 x 512                 vector    2609946.2 ns   en línea    2568614.3 ns    1.02x
+  divmod 16 / 8                      vector      12092.7 ns   en línea      10871.9 ns    1.11x
+  divmod 64 / 32                     vector      83947.6 ns   en línea      78866.2 ns    1.06x
+  gcd de grado 8                     vector      21469.8 ns   en línea      18399.7 ns    1.17x
+  gcd_ext de grado 8                 vector      39195.6 ns   en línea      33641.9 ns    1.17x
+  gcd de grado 32                    vector     192206.0 ns   en línea     167051.0 ns    1.15x
+  gcd_ext de grado 32                vector     518756.1 ns   en línea     457765.8 ns    1.13x
+  gcd de grado 128                   vector    2562776.9 ns   en línea    2274060.0 ns    1.13x
+  gcd_ext de grado 128               vector    7020200.0 ns   en línea    6167220.0 ns    1.14x
+  pow_mod x^q, módulo de grado 16   vector   17526350.0 ns   en línea   16210950.0 ns    1.08x
+  is_irreducible de grado 4          vector    2033317.6 ns   en línea    1653538.1 ns    1.23x
+  factor de grado 4                  vector    2010700.0 ns   en línea    1606747.6 ns    1.25x
+
+== FqN2 F_((2^127-1)^5), montón ==
+  add de elementos                   vector         55.6 ns   en línea         51.2 ns    1.09x
+  mul de elementos                   vector        273.4 ns   en línea        275.0 ns    0.99x
+  inv de elementos                   vector       4650.0 ns   en línea       4628.8 ns    1.00x
+  suma de grado 32                   vector       1198.5 ns   en línea       1163.8 ns    1.03x
+  producto 4 x 4                     vector       3059.3 ns   en línea       3056.0 ns    1.00x
+  producto 16 x 16                   vector      29734.8 ns   en línea      29657.5 ns    1.00x
+  producto 64 x 64                   vector     316773.5 ns   en línea     314489.8 ns    1.01x
+  producto 512 x 512                 vector    3441466.7 ns   en línea    3450760.0 ns    1.00x
+  divmod 16 / 8                      vector      16756.8 ns   en línea      16716.0 ns    1.00x
+  divmod 64 / 32                     vector     122416.7 ns   en línea     122231.7 ns    1.00x
+  gcd de grado 8                     vector      28739.3 ns   en línea      28657.0 ns    1.00x
+  gcd_ext de grado 8                 vector      53126.0 ns   en línea      53671.0 ns    0.99x
+  gcd de grado 32                    vector     270978.0 ns   en línea     268233.8 ns    1.01x
+  gcd_ext de grado 32                vector     735200.0 ns   en línea     731634.7 ns    1.00x
+  gcd de grado 128                   vector    3611722.2 ns   en línea    3585977.8 ns    1.01x
+  gcd_ext de grado 128               vector    9845683.3 ns   en línea    9907925.0 ns    0.99x
+  pow_mod x^q, módulo de grado 16   vector   32796500.0 ns   en línea   32574000.0 ns    1.01x
+  is_irreducible de grado 4          vector    3563540.0 ns   en línea    3513970.0 ns    1.01x
+  factor de grado 4                  vector    4258387.5 ns   en línea    4180475.0 ns    1.02x
+
+== FqN3 F_((2^192-2^64-1)^2) ==
+  add de elementos                   vector         46.1 ns   en línea         14.8 ns    3.11x
+  mul de elementos                   vector        138.5 ns   en línea        100.2 ns    1.38x
+  inv de elementos                   vector       2317.4 ns   en línea       2295.9 ns    1.01x
+  suma de grado 32                   vector       1549.4 ns   en línea        545.3 ns    2.84x
+  producto 4 x 4                     vector       1484.5 ns   en línea       1233.6 ns    1.20x
+  producto 16 x 16                   vector      10643.6 ns   en línea       9836.1 ns    1.08x
+  producto 64 x 64                   vector     124162.9 ns   en línea     120614.1 ns    1.03x
+  producto 512 x 512                 vector    1515572.7 ns   en línea    1487269.6 ns    1.02x
+  divmod 16 / 8                      vector       7586.7 ns   en línea       6154.3 ns    1.23x
+  divmod 64 / 32                     vector      42829.1 ns   en línea      37722.9 ns    1.14x
+  gcd de grado 8                     vector      14606.2 ns   en línea      10899.4 ns    1.34x
+  gcd_ext de grado 8                 vector      26206.7 ns   en línea      19897.4 ns    1.32x
+  gcd de grado 32                    vector     122730.8 ns   en línea      90857.0 ns    1.35x
+  gcd_ext de grado 32                vector     333167.6 ns   en línea     251401.4 ns    1.33x
+  gcd de grado 128                   vector    1678257.1 ns   en línea    1256578.6 ns    1.34x
+  gcd_ext de grado 128               vector    4586628.6 ns   en línea    3544320.0 ns    1.29x
+  pow_mod x^q, módulo de grado 16   vector    7525775.0 ns   en línea    5883366.7 ns    1.28x
+  is_irreducible de grado 6          vector    1796284.2 ns   en línea    1220865.5 ns    1.47x
+  factor de grado 6                  vector    1864427.8 ns   en línea    1288722.2 ns    1.45x
+
+== FqN4 F_((2^255-19)^2) ==
+  add de elementos                   vector         47.6 ns   en línea         15.0 ns    3.17x
+  mul de elementos                   vector        189.0 ns   en línea        154.7 ns    1.22x
+  inv de elementos                   vector       3099.3 ns   en línea       3074.6 ns    1.01x
+  suma de grado 32                   vector       1607.0 ns   en línea        505.5 ns    3.18x
+  producto 4 x 4                     vector       1978.1 ns   en línea       1751.4 ns    1.13x
+  producto 16 x 16                   vector      15839.0 ns   en línea      14917.3 ns    1.06x
+  producto 64 x 64                   vector     188699.0 ns   en línea     182522.6 ns    1.03x
+  producto 512 x 512                 vector    2088562.5 ns   en línea    2029243.8 ns    1.03x
+  divmod 16 / 8                      vector      10545.0 ns   en línea       9057.4 ns    1.16x
+  divmod 64 / 32                     vector      66063.7 ns   en línea      59669.9 ns    1.11x
+  gcd de grado 8                     vector      19158.9 ns   en línea      16181.4 ns    1.18x
+  gcd_ext de grado 8                 vector      35137.1 ns   en línea      29894.9 ns    1.18x
+  gcd de grado 32                    vector     165123.2 ns   en línea     140256.2 ns    1.18x
+  gcd_ext de grado 32                vector     448053.2 ns   en línea     390411.1 ns    1.15x
+  gcd de grado 128                   vector    2248156.2 ns   en línea    1912166.7 ns    1.18x
+  gcd_ext de grado 128               vector    6176860.0 ns   en línea    5464716.7 ns    1.13x
+  pow_mod x^q, módulo de grado 16   vector   13834125.0 ns   en línea   12286600.0 ns    1.13x
+  is_irreducible de grado 6          vector    3155609.1 ns   en línea    2506564.3 ns    1.26x
+  factor de grado 6                  vector    3033500.0 ns   en línea    2366653.3 ns    1.28x
+
+resultados iguales
