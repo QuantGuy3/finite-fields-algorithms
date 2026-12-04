@@ -1,5 +1,5 @@
 // calibra_newton32.cpp — Calibración de los umbrales de la división de Newton
-// con las transformadas fijas en el camino AVX2 de 32 bits (fase 9): Fp64 con
+// con las transformadas fijas en el camino AVX2 de 32 bits (fase 16): Fp64 con
 // p < 2^30 y NTT.
 //
 // Se compila DOS veces y se comparan las salidas línea a línea:

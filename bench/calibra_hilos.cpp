@@ -1,4 +1,4 @@
-// calibra_hilos.cpp — Calibración de kParWordMin y kParWord32Min (fase 9): a
+// calibra_hilos.cpp — Calibración de kParWordMin y kParWord32Min (fase 16): a
 // partir de qué tamaño de transformada compensa lanzar la segunda transformada
 // directa del producto NTT de Fp64 en otro hilo.
 //

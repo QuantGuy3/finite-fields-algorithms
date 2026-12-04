@@ -444,7 +444,7 @@ inline constexpr std::size_t kMin = 64;
 
 using W32 = std::uint32_t;
 
-// Fase 9: ¿tienen las tablas t el camino AVX2 de 32 bits (p < 2^30, tamaño
+// Fase 16: ¿tienen las tablas t el camino AVX2 de 32 bits (p < 2^30, tamaño
 // >= 16 y CPU con AVX2; fft.hpp, «Convolución AVX2»)?  Es la misma condición
 // con la que fft::detail::convolve_word lo elige.
 inline bool carriles32(const Tab& t) {
@@ -460,7 +460,7 @@ inline bool carriles32(const Tab& t) {
 // condición de fft::build_tables salvo el tamaño.
 inline bool carriles32(W p) { return p < (W(1) << 30) && (p & 1) != 0 && fft::word::avx2_disponible(); }
 
-// Fase 9: tamaño mínimo de la división (inverse_series, divmod_with_inverse y
+// Fase 16: tamaño mínimo de la división (inverse_series, divmod_with_inverse y
 // Reducer) con el camino de 32 bits, cuyas transformadas son varias veces más
 // baratas.  Es solo el suelo: quien decide es prefer_newton, que no elige
 // Newton por debajo de 20 coeficientes (ver allí la calibración).  El Composer
@@ -473,7 +473,7 @@ inline constexpr std::size_t kMin32 = 16;
 inline std::size_t minimo(W p) { return carriles32(p) ? kMin32 : kMin; }
 
 // Espectro: la transformada directa de un vector de coeficientes, en la
-// representación del camino de NTT que corresponda a sus tablas (fase 9).
+// representación del camino de NTT que corresponda a sus tablas (fase 16).
 //   * w: palabras de 64 bits en orden natural y valores en [0, p)
 //     (fft::word::transform, como hasta la fase 8);
 //   * v: carriles de 32 bits en orden de bits invertido y valores perezosos
@@ -481,7 +481,7 @@ inline std::size_t minimo(W p) { return carriles32(p) ? kMin32 : kMin; }
 //     vectores tiene datos.
 // Hasta la fase 8 estas rutas usaban siempre la NTT escalar aunque el producto
 // (convolve_word) ya fuera por AVX2: reducir módulo m costaba de 4 a 9 veces
-// más que multiplicar (docs/optimizacion/investigacion-fase9.md, punto 1).
+// más que multiplicar (docs/optimizacion/investigacion-fase16.md, punto 1).
 // Las tablas, los twiddles y la aritmética módulo p son los mismos.
 //
 // Invariante del camino de 32 bits: el n^{-1} de la transformada inversa va
@@ -933,7 +933,7 @@ inline void fma2(const Tab& t, medio::Esp& out, const medio::Esp& x1, const medi
                  const medio::Esp& y2, W p) {
 #if ALCP_NTT_AVX2
     if (!x1.v.empty()) {
-        // Fase 9 (camino de 32 bits): dos productos de Montgomery con n^{-1}
+        // Fase 16 (camino de 32 bits): dos productos de Montgomery con n^{-1}
         // (avx2::punto, cada uno en [0, 2p)) y su suma, en [0, 4p): cabe en
         // 32 bits (p < 2^30) y es el rango que admite avx2::dit.
         const std::size_t n = x1.v.size();
@@ -4067,7 +4067,7 @@ private:
     //     (F_9: 96 / 512; F_256: 32 / 128; F_(3^30): 32 / 64); con p mayor
     //     (F_((2^61-1)^2)): 384 / 1024.
     static constexpr std::size_t kNunca = static_cast<std::size_t>(-1);
-    // Fase 9.  Fp64 con p < 2^30, NTT para los dos tamaños y AVX2 (las
+    // Fase 16.  Fp64 con p < 2^30, NTT para los dos tamaños y AVX2 (las
     //     transformadas fijas van por el camino de 32 bits, medio::carriles32).
     //     bench/calibra_newton32.cpp compilado dos veces (NTT forzada y NTT
     //     desactivada), i5-1145G7, divisor de grado n y dividendo de grado

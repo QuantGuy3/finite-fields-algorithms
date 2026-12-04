@@ -1088,7 +1088,7 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 
 // Tamaño de transformada a partir del cual las dos transformadas directas de
 // convolve van en hilos distintos (camino en palabras / multi-limb).
-// Fase 9: kParWordMin era 2^13 desde la fase 3, calibrado con la NTT escalar
+// Fase 16: kParWordMin era 2^13 desde la fase 3, calibrado con la NTT escalar
 // radix 2.  Cada std::async(std::launch::async) crea un hilo (79 µs por tarea
 // medidos en un i5-1145G7 con Windows), más de lo que tarda una transformada
 // radix 4 de 2^13 puntos, y varias veces lo que tarda la AVX2: con 2^13
@@ -1096,7 +1096,7 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 // camino AVX2 (131 frente a 51 µs) y 1,3x en el radix 4 (272 frente a 208).
 // Barrido de 2^12 a 2^20 (bench/calibra_hilos.cpp, 4 núcleos, mínimo de 9
 // repeticiones), con hilos frente a ALCP_THREADS=1.  Dos tandas
-// (bench/results/fase9/calibra_hilos.txt): la primera con el portátil en
+// (bench/results/fase16/calibra_hilos.txt): la primera con el portátil en
 // reposo (2 pasadas) y la segunda (5 pasadas) tras unos 40 minutos de carga,
 // con los mismos tiempos de un hilo pero los de dos hilos un 20-30 % peores:
 //   * radix 4 (p = 29·2^57 + 1): 0,70-0,76x a 2^13, 0,81-0,91x a 2^14,
@@ -1108,7 +1108,7 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 //     a 2^18 y 2^19 en las dos tandas: 2^18.
 // Con más núcleos o hilos más baratos el cruce puede bajar algo; quedarse
 // corto cuesta como mucho ese 1,2x en productos enormes, y pasarse costaba
-// 2-3x en los de grado 2000-8000 (docs/optimizacion/investigacion-fase9.md).
+// 2-3x en los de grado 2000-8000 (docs/optimizacion/investigacion-fase16.md).
 // El resultado no depende del número de hilos.
 #ifdef ALCP_PAR_WORD_MIN  // solo para calibrar (bench/calibra_hilos.cpp)
 inline constexpr std::size_t kParWordMin = ALCP_PAR_WORD_MIN;

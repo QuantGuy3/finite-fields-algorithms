@@ -1,4 +1,4 @@
-// test_fase9_ntt.cpp — Fase 9: transformadas fijas por el camino AVX2 de 32
+// test_fase16_ntt32.cpp — Fase 16: transformadas fijas por el camino AVX2 de 32
 // bits y umbrales de hilos de la NTT en palabras.
 //
 //   1. Las primitivas de `medio` (directa, producto, aplica, inversa, ceros) y
@@ -251,5 +251,5 @@ int main() {
     test_hgcd();
     test_hilos();
     test_generador();
-    return check::summary("test_fase9_ntt");
+    return check::summary("test_fase16_ntt32");
 }
