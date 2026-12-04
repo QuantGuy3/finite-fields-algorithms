@@ -17,6 +17,13 @@
 // perezosa, field.hpp), y la API pública habla en BigInt (modulus(),
 // from_vector, from_index/to_index, characteristic, cardinality) en ambas.
 //
+// Fase 15: con un cuerpo base de palabras fijas (Fp64 y FpN<N>) el elemento ya
+// no es un std::vector sino un VecCorto (vec_corto.hpp), que se usa igual pero
+// guarda los coeficientes dentro del propio objeto mientras quepan (hasta
+// detail::fq_elem_capacidad): ninguna operación de elementos reserva memoria.
+// Por encima de esa capacidad se comporta como el vector de antes.  Con GMP
+// (Fq) el elemento sigue siendo std::vector<BigInt>.
+//
 // The base field, prime power and a monic irreducible modulus g are fixed at
 // construction; if g is not supplied, one is found by randomized search.
 //
@@ -38,15 +45,43 @@
 #include "fp.hpp"
 #include "fp64.hpp"
 #include "polynomial.hpp"
+#include "vec_corto.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+// Fase 15: bytes de coeficientes que un elemento de FqT guarda dentro del
+// objeto antes de pasar al montón.  Con 64 caben 8 coeficientes de Fp64, 4 de
+// FpN<2> y 2 de FpN<3> y FpN<4> (nunca menos de 2: las extensiones cuadráticas
+// van siempre en línea).  Medido en bench/calibra_elem_fq.cpp.
+#ifndef ALCP_FQ_ELEM_BYTES
+#define ALCP_FQ_ELEM_BYTES 64
+#endif
+
 namespace alcp {
+
+namespace detail {
+// ¿Va el elemento de FqT en línea (VecCorto) con este tipo de coeficiente?
+// Sí con los trivialmente copiables (palabras); no con BigInt.  Con
+// -DALCP_FQ_ELEM_VECTOR vuelve a ser std::vector en todos los cuerpos (para
+// comparar; todas las unidades de traducción de un programa deben coincidir).
+template <class BaseElem>
+inline constexpr bool fq_elem_en_linea =
+#ifdef ALCP_FQ_ELEM_VECTOR
+    false;
+#else
+    std::is_trivially_copyable_v<BaseElem> && std::is_trivially_destructible_v<BaseElem>;
+#endif
+// Coeficientes que caben en línea.
+template <class BaseElem>
+inline constexpr std::size_t fq_elem_capacidad =
+    std::max<std::size_t>(2, static_cast<std::size_t>(ALCP_FQ_ELEM_BYTES) / sizeof(BaseElem));
+}  // namespace detail
 
 template <class Base>
     requires FiniteField<Base> && LazyAccumulation<Base>
@@ -54,7 +89,11 @@ class FqT {
 public:
     using BaseField = Base;
     using BaseElem = typename Base::Elem;
-    using Elem = std::vector<BaseElem>;  // length n, each coeff in [0, p)
+    // length n, each coeff in [0, p).  Fase 15: VecCorto con cuerpos base de
+    // palabras fijas (se usa como un vector); std::vector<BigInt> con GMP.
+    static constexpr bool kElemEnLinea = detail::fq_elem_en_linea<BaseElem>;
+    using Elem = std::conditional_t<kElemEnLinea, VecCorto<BaseElem, detail::fq_elem_capacidad<BaseElem>>,
+                                    std::vector<BaseElem>>;
 
     // Cota de cordura para el grado de extensión n.  No es un límite de
     // viabilidad (construir F_{p^n} con n de varios miles ya es lentísimo),
@@ -163,22 +202,18 @@ public:
 
     // --- arithmetic ---------------------------------------------------------
     Elem add(const Elem& a, const Elem& b) const {
-        Elem r;
-        r.reserve(n_);
-        for (unsigned long i = 0; i < n_; ++i) r.push_back(base_.add(a[i], b[i]));
-        return r;
+        const BaseElem* pa = a.data();
+        const BaseElem* pb = b.data();
+        return nuevo([&](unsigned long i) { return base_.add(pa[i], pb[i]); });
     }
     Elem sub(const Elem& a, const Elem& b) const {
-        Elem r;
-        r.reserve(n_);
-        for (unsigned long i = 0; i < n_; ++i) r.push_back(base_.sub(a[i], b[i]));
-        return r;
+        const BaseElem* pa = a.data();
+        const BaseElem* pb = b.data();
+        return nuevo([&](unsigned long i) { return base_.sub(pa[i], pb[i]); });
     }
     Elem neg(const Elem& a) const {
-        Elem r;
-        r.reserve(n_);
-        for (unsigned long i = 0; i < n_; ++i) r.push_back(base_.neg(a[i]));
-        return r;
+        const BaseElem* pa = a.data();
+        return nuevo([&](unsigned long i) { return base_.neg(pa[i]); });
     }
     // Producto: convolución de los coeficientes y reducción módulo el g mónico,
     // las mismas operaciones que antes.  Detalles de implementación:
@@ -226,12 +261,16 @@ public:
     // O(n^2) operaciones de F_p, frente a las ~2·log2(q) multiplicaciones de
     // F_q (cada una O(n^2)) de Fermat.  El inverso es único: el resultado es
     // el mismo que el de inv_fermat.
+    // Fase 15: con elementos en línea, los cuatro polinomios de trabajo
+    // (hasta n + 1 coeficientes) también van en la pila (Trabajo): antes eran
+    // cuatro std::vector, y sus reservas costaban más que el Euclides.
     Elem inv(const Elem& a) const {
         if (is_zero(a)) throw division_by_zero("0 is not invertible in F_q");
         // Restos r0 = g, r1 = a y coeficientes de Bézout de a: s0 = 0, s1 = 1
         // (vectores de coeficientes en F_p, orden creciente, sin ceros finales).
-        std::vector<BaseElem> r0 = g_base_, r1 = recortado(a);
-        std::vector<BaseElem> s0, s1{base_.one()};
+        Trabajo r0(g_base_.begin(), g_base_.end()), r1(a.begin(), a.end());
+        recortar(r1);
+        Trabajo s0, s1{base_.one()};
         while (r1.size() > 1) {
             // División escolar de r0 entre r1 en F_p[t], acumulando el cociente
             // directamente en s0 -= cociente·s1.
@@ -291,10 +330,13 @@ public:
         else base_.acc_fma(s, a, b);
     }
     void acc_fma(Acc& s, const Elem& a, const Elem& b) const {
+        const BaseElem* pa = a.data();
+        const BaseElem* pb = b.data();
+        typename Base::Acc* ps = s.data();
         for (unsigned long i = 0; i < n_; ++i) {
-            const BaseElem& ai = a[i];
+            const BaseElem& ai = pa[i];
             if (base_.is_zero(ai)) continue;
-            for (unsigned long j = 0; j < n_; ++j) base_fma(s[i + j], ai, b[j]);
+            for (unsigned long j = 0; j < n_; ++j) base_fma(ps[i + j], ai, pb[j]);
         }
     }
     // Reduce la convolución acumulada (la consume: s queda como búfer de
@@ -308,10 +350,8 @@ public:
             const std::size_t base = k - n_;
             for (unsigned long t = 0; t < n_; ++t) base_fma(s[base + t], c, neg_g_[t]);
         }
-        Elem r;
-        r.reserve(n_);
-        for (unsigned long i = 0; i < n_; ++i) r.push_back(base_.acc_reduce(s[i]));
-        return r;
+        typename Base::Acc* ps = s.data();
+        return nuevo([&](unsigned long i) { return base_.acc_reduce(ps[i]); });
     }
 
     // --- predicates ---------------------------------------------------------
@@ -390,14 +430,31 @@ private:
 
     std::size_t conv_len() const { return 2 * static_cast<std::size_t>(n_) - 1; }
 
-    // Quita los coeficientes nulos finales (forma recortada de un polinomio de F_p[t]).
-    void recortar(std::vector<BaseElem>& v) const {
-        while (!v.empty() && base_.is_zero(v.back())) v.pop_back();
+    // El elemento cuyo coeficiente i es coef(i), i = 0..n-1 en orden.  En
+    // línea se escribe directamente en el objeto que se devuelve (sin dar
+    // antes valor a los coeficientes); con std::vector, como siempre.
+    template <class Coef>
+    Elem nuevo(Coef&& coef) const {
+        if constexpr (kElemEnLinea) {
+            Elem r(n_, detail::sin_iniciar);
+            BaseElem* p = r.data();
+            for (unsigned long i = 0; i < n_; ++i) p[i] = coef(i);
+            return r;
+        } else {
+            Elem r;
+            r.reserve(n_);
+            for (unsigned long i = 0; i < n_; ++i) r.push_back(coef(i));
+            return r;
+        }
     }
-    std::vector<BaseElem> recortado(const Elem& a) const {
-        std::vector<BaseElem> v(a.begin(), a.end());
-        recortar(v);
-        return v;
+
+    // Polinomio de trabajo de F_p[t] en inv(): hasta n + 1 coeficientes (g).
+    // Con elementos en línea, un VecCorto con un coeficiente más de capacidad.
+    using Trabajo = std::conditional_t<kElemEnLinea, VecCorto<BaseElem, detail::fq_elem_capacidad<BaseElem> + 1>,
+                                       std::vector<BaseElem>>;
+    // Quita los coeficientes nulos finales (forma recortada de un polinomio de F_p[t]).
+    void recortar(Trabajo& v) const {
+        while (!v.empty() && base_.is_zero(v.back())) v.pop_back();
     }
 
     // Búfer de la convolución de mul(), compartido por todos los cuerpos
