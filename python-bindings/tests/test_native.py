@@ -30,6 +30,7 @@ import sys
 import pytest
 
 from alcp import alcp_native as al
+from referencia import recortar
 
 P_NTT = 998244353            # 2^23 divide a p - 1
 M61 = 2**61 - 1              # primo de Mersenne de 61 bits
@@ -61,12 +62,6 @@ class MiEntero(int):
     """Subclase de int (no es un int exacto)."""
 
 
-def recortar(c):
-    """Quita los ceros finales de una lista de coeficientes."""
-    c = list(c)
-    while c and c[-1] == 0:
-        c.pop()
-    return c
 
 
 def poli_aleatorio(K, rng, grado, rango):

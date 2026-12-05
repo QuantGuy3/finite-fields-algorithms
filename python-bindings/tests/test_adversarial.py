@@ -24,7 +24,7 @@ import pytest
 
 import alcp
 from alcp import GF, Factorization, Polynomial, PolynomialRing
-from referencia import pol_divmod, pol_eval
+from referencia import mobius, pol_divmod, pol_eval
 
 pytestmark = pytest.mark.adversarial
 
@@ -781,7 +781,7 @@ def test_factorizacion_y_raices_exhaustivas_contra_fuerza_bruta(q, grado_maximo)
     irreducibles = _irreducibles_por_criba(R, grado_maximo)
     # Número de mónicos irreducibles de cada grado (fórmula de Gauss, comprobación de la criba).
     for d in range(1, grado_maximo + 1):
-        gauss = sum(_mobius(d // k) * q**k for k in range(1, d + 1) if d % k == 0) // d
+        gauss = sum(mobius(d // k) * q**k for k in range(1, d + 1) if d % k == 0) // d
         assert sum(1 for u in irreducibles if u.degree == d) == gauss
     assert all(u.is_irreducible() for u in irreducibles)
     elementos = list(K)
@@ -812,16 +812,6 @@ def test_factorizacion_y_raices_exhaustivas_contra_fuerza_bruta(q, grado_maximo)
                 assert f.roots() == bruta and f.roots(multiplicities=False) == [c for c, _ in bruta]
 
 
-def _mobius(n):
-    resultado, d = 1, 2
-    while d * d <= n:
-        if n % d == 0:
-            n //= d
-            if n % d == 0:
-                return 0
-            resultado = -resultado
-        d += 1
-    return -resultado if n > 1 else resultado
 
 
 # ---------------------------------------------------------------------------
