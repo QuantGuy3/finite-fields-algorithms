@@ -16,6 +16,7 @@
 //      grados pequeños (separación fina y cambio de módulo); factor() sigue
 //      reconstruyendo la entrada con factores irreducibles.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -23,6 +24,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
 
@@ -54,16 +56,6 @@ void test_ntt(const Field& K, const char* nombre) {
 // ---------------------------------------------------------------- 2. Euclides
 // Copias de los algoritmos originales, con operaciones de Poly.
 template <class Field>
-Poly<Field> gcd_ref(Poly<Field> a, Poly<Field> b) {
-    while (!b.is_zero()) {
-        Poly<Field> r = a % b;
-        a = std::move(b);
-        b = std::move(r);
-    }
-    return a.is_zero() ? a : a.monic();
-}
-
-template <class Field>
 typename Poly<Field>::ExtGcd gcd_ext_ref(const Poly<Field>& a, const Poly<Field>& b) {
     using P = Poly<Field>;
     const Field& K = a.field();
@@ -82,7 +74,7 @@ typename Poly<Field>::ExtGcd gcd_ext_ref(const Poly<Field>& a, const Poly<Field>
 bool igual(const Poly<Fp64>& a, const Poly<Fp64>& b) {
     using P = Poly<Fp64>;
     const auto e1 = P::gcd_ext_classic(a, b), e2 = gcd_ext_ref(a, b), e3 = P::gcd_ext(a, b);
-    return P::gcd_classic(a, b) == gcd_ref(a, b) && P::gcd(a, b) == gcd_ref(a, b) && e1.g == e2.g &&
+    return P::gcd_classic(a, b) == mcd_clasico(a, b) && P::gcd(a, b) == mcd_clasico(a, b) && e1.g == e2.g &&
            e1.x == e2.x && e1.y == e2.y && e3.g == e2.g && e3.x == e2.x && e3.y == e2.y;
 }
 

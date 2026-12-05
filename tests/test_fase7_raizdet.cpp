@@ -15,27 +15,20 @@
 //      la referencia con divmod_school, con p < 2^31, p = 2^31 - 1, p > 2^31 y
 //      coeficientes p - 1.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <string>
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using P = Poly<Fp64>;
 
 namespace {
 
 const int kGrados[] = {1500, 700, 1500, 1490, 300, 299, 299};
 const char* const kPrimos[] = {"998244353", "4179340454199820289", "65537", "7681", "97"};
-
-// g(h) mod m por Horner con el % de siempre.
-P compone_ref(const P& g, const P& h, const P& m) {
-    const Fp64& K = m.field();
-    P acc = P::zero(K);
-    const auto c = g.coeffs();
-    for (std::size_t i = c.size(); i-- > 0;) acc = acc.mul_school(h).divmod_school(m).second + P::constant(K, c[i]);
-    return acc.divmod_school(m).second;
-}
 
 // ------------------------------------------------------------ 1. raíz
 void test_raiz() {

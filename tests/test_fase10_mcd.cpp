@@ -16,6 +16,7 @@
 //   2. Generador aleatorio en frío: gcd no consume el generador ni llena la
 //      caché FFT, como el bucle anterior.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -23,26 +24,16 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
-
-// Copia del bucle de gcd_classic anterior.
-template <class F>
-Poly<F> mcd_anterior(Poly<F> a, Poly<F> b) {
-    while (!b.is_zero()) {
-        Poly<F> r = a % b;
-        a = std::move(b);
-        b = std::move(r);
-    }
-    return a.is_zero() ? a : a.monic();
-}
 
 template <class F>
 void test_mcd(const F& K, const std::vector<int>& grados, int max_ext, const char* nombre) {
     using P = Poly<F>;
     auto comprueba = [&](const P& a, const P& b, const char* que) {
-        const P ref = mcd_anterior(a, b);
-        bool ok = P::gcd(a, b) == ref && P::gcd_classic(a, b) == ref && P::gcd(b, a) == mcd_anterior(b, a);
+        const P ref = mcd_clasico(a, b);
+        bool ok = P::gcd(a, b) == ref && P::gcd_classic(a, b) == ref && P::gcd(b, a) == mcd_clasico(b, a);
         if (ok && a.degree() <= max_ext && !(a.is_zero() && b.is_zero())) ok = P::gcd_ext(a, b).g == ref;
         if (!ok) std::printf("    caso: %s, %s, grados %d y %d\n", nombre, que, a.degree(), b.degree());
         CHECK_MSG(ok, nombre);
@@ -84,7 +75,7 @@ void test_frio(Crea crea, int n, const char* nombre) {
     set_seed(999);
     const F K2 = crea();
     const P a2 = P::random(K2, n), b2 = P::random(K2, n - 1);
-    const P g2 = mcd_anterior(a2 * a2, b2 * a2);
+    const P g2 = mcd_clasico(a2 * a2, b2 * a2);
     const BigInt t2 = rand_below(BigInt(1000000007));
     const bool v2 = K2.fft_cache_.empty();
 

@@ -16,6 +16,7 @@
 //      las dos transformadas directas van en hilos distintos.
 //   6. En frío, nada de lo anterior consume el generador ni llena fft_cache_.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <string>
@@ -23,6 +24,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using P = Poly<Fp64>;
 using V = std::vector<std::uint64_t>;
 
@@ -34,14 +36,8 @@ namespace {
 const char* const kPrimos[] = {"998244353",  "469762049",  "1004535809",         "65537",
                                "12289",      "2013265921", "4179340454199820289"};
 
-V vec(const Fp64& K, std::size_t n, bool maximo) {
-    V v(n);
-    for (auto& x : v) x = maximo ? K.modulus64() - 1 : K.random();
-    return v;
-}
-
 P pol(const Fp64& K, std::size_t n, bool maximo) {
-    V v = vec(K, n, maximo);
+    V v = vector_fp64(K, n, maximo);
     if (v.back() == 0) v.back() = 1;
     return P(K, std::move(v));
 }
@@ -66,7 +62,7 @@ void test_primitivas() {
             camino = camino && medio::carriles32(t) == (medio::carriles32(p) && N >= 16);
             for (int maximo = 0; maximo < 2; ++maximo) {
                 const std::size_t la = N / 2, lb = N - la + 1;  // la + lb - 1 = N: sin envoltura
-                const V a = vec(K, la, maximo), b = vec(K, lb, maximo), c = vec(K, la, maximo), d = vec(K, lb, maximo);
+                const V a = vector_fp64(K, la, maximo), b = vector_fp64(K, lb, maximo), c = vector_fp64(K, la, maximo), d = vector_fp64(K, lb, maximo);
                 const P ab = P(K, a).mul_school(P(K, b));
                 // directa · directa -> inversa
                 medio::Esp A = medio::directa(t, relleno(a, N));
@@ -107,7 +103,7 @@ void test_division() {
                               std::size_t(200), std::size_t(201), std::size_t(202), std::size_t(256), std::size_t(385)}) {
             if (fft::fft_exponent(K, 2 * n) < 0) continue;
             for (int maximo = 0; maximo < 2; ++maximo) {
-                V mc = vec(K, n + 1, maximo);
+                V mc = vector_fp64(K, n + 1, maximo);
                 mc.back() = 1;  // mónico
                 const P m(K, std::move(mc));
                 const P::Reducer red(m);
@@ -122,7 +118,7 @@ void test_division() {
                     }
                 }
                 // Inverso de la serie: a·x ≡ 1 (mod x^n).
-                V a = vec(K, n, maximo);
+                V a = vector_fp64(K, n, maximo);
                 if (a[0] == 0) a[0] = 1;
                 const V x = P::inverse_series(K, a, n);
                 V prod = P(K, a).mul_school(P(K, x)).coeffs();
@@ -149,21 +145,13 @@ P pow_ref(P a, unsigned long k, const P& m) {
     return r;
 }
 
-P compone_ref(const P& g, const P& h, const P& m) {
-    const Fp64& K = m.field();
-    P acc = P::zero(K);
-    const auto c = g.coeffs();
-    for (std::size_t i = c.size(); i-- > 0;) acc = acc.mul_school(h).divmod_school(m).second + P::constant(K, c[i]);
-    return acc.divmod_school(m).second;
-}
-
 void test_potencia_y_composicion() {
     for (const char* ps : kPrimos) {
         const Fp64 K{BigInt(ps)};
         bool ok_pow = true, ok_comp = true;
         for (std::size_t n : {std::size_t(24), std::size_t(50), std::size_t(70), std::size_t(130)}) {
             if (fft::fft_exponent(K, 2 * n) < 0) continue;
-            V mc = vec(K, n + 1, false);
+            V mc = vector_fp64(K, n + 1, false);
             mc.back() = 1;
             const P m(K, std::move(mc));
             const P a = pol(K, n, false), h = pol(K, n, true);

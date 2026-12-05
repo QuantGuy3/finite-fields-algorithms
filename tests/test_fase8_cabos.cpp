@@ -10,6 +10,7 @@
 //      Reducer y un Composer creados en frío (que guardan sus tablas en
 //      medio::Fija::tab) siguen dando el resultado correcto después.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <stdexcept>
@@ -17,19 +18,11 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using P = Poly<Fp64>;
 using V = std::vector<std::uint64_t>;
 
 namespace {
-
-// g(h) mod m por Horner, solo con mul_school y divmod_school.
-P compone_ref(const P& g, const P& h, const P& m) {
-    const Fp64& K = m.field();
-    P acc = P::zero(K);
-    const auto c = g.coeffs();
-    for (std::size_t i = c.size(); i-- > 0;) acc = acc.mul_school(h).divmod_school(m).second + P::constant(K, c[i]);
-    return acc.divmod_school(m).second;
-}
 
 void test_convolve_canonico() {
     for (const char* ps : {"998244353", "65537", "4179340454199820289"}) {
