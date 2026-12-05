@@ -1109,13 +1109,20 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 // Con más núcleos o hilos más baratos el cruce puede bajar algo; quedarse
 // corto cuesta como mucho ese 1,2x en productos enormes, y pasarse costaba
 // 2-3x en los de grado 2000-8000 (docs/optimizacion/investigacion-fase16.md).
+// Recalibrado en el Zen 3 de referencia (Ryzen 7 7730U, 8 núcleos y 16 hilos,
+// en batería, mínimo de tres pasadas alternadas; bench/results/fase16/
+// calibra_hilos_zen3.txt), mismo cociente:
+//   * radix 4: 0,68x a 2^13, 1,01x a 2^14, 1,17x a 2^15 y 1,37x desde 2^16;
+//   * AVX2: 0,73x a 2^15, 0,92x a 2^16, 1,13x a 2^17 y 1,22-1,27x a 2^18-2^19.
+// Quedan los cruces del Zen 3: kParWordMin = 2^15 y kParWord32Min = 2^17 (en el
+// i5 eso pierde un 3-8 % en esos dos tamaños).
 // El resultado no depende del número de hilos.
 #ifdef ALCP_PAR_WORD_MIN  // solo para calibrar (bench/calibra_hilos.cpp)
 inline constexpr std::size_t kParWordMin = ALCP_PAR_WORD_MIN;
 inline constexpr std::size_t kParWord32Min = ALCP_PAR_WORD_MIN;
 #else
-inline constexpr std::size_t kParWordMin = std::size_t(1) << 16;
-inline constexpr std::size_t kParWord32Min = std::size_t(1) << 18;
+inline constexpr std::size_t kParWordMin = std::size_t(1) << 15;
+inline constexpr std::size_t kParWord32Min = std::size_t(1) << 17;
 #endif
 inline constexpr std::size_t kParLimbMin = std::size_t(1) << 9;
 // Fase 11: tamaño de transformada desde el que las dos transformadas directas

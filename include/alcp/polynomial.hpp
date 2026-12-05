@@ -472,6 +472,20 @@ inline constexpr std::size_t kMin32 = 16;
 #endif
 inline std::size_t minimo(W p) { return carriles32(p) ? kMin32 : kMin; }
 
+// Fase 16: desde qué tamaño (small = min(grado del divisor, grado del cociente
+// + 1)) prefiere Poly::prefer_newton la división de Newton cuando las
+// transformadas fijas van por el camino de 32 bits.  «Barata»: la escolar
+// acumula en 64 bits (Fp64::acc64_cabe).  Calibración en el Zen 3 de
+// referencia en Poly::prefer_newton; tests/test_fase16_ntt32.cpp prueba los
+// dos lados de cada valor.
+struct UmbralesNewton32 {
+    static constexpr std::size_t aislada_barata = 192;    // divmod
+    static constexpr std::size_t aislada_cara = 88;       // divmod
+    static constexpr std::size_t tabla = 224;             // Reducer, con la tabla de la fase 8 (p <= 2^16)
+    static constexpr std::size_t amortizada_barata = 48;  // Reducer
+    static constexpr std::size_t amortizada_cara = 20;    // Reducer
+};
+
 // Espectro: la transformada directa de un vector de coeficientes, en la
 // representación del camino de NTT que corresponda a sus tablas (fase 16).
 //   * w: palabras de 64 bits en orden natural y valores en [0, p)
@@ -4089,6 +4103,18 @@ private:
     //         y F_7681: 0,87-0,93x a 112, 1,06-1,14x a 128 y 1,4-1,5x a 192.
     //         Umbrales sobre small: 124 si la escolar acumula en 64 bits y 72
     //         si no.
+    //     Recalibrado en el Zen 3 de referencia (Ryzen 7 7730U, en batería,
+    //     mínimo de tres pasadas alternadas; bench/results/fase16/
+    //     calibra_newton32_zen3.txt), mismo cociente:
+    //       - amortizada: F_998244353 1,06x a n = 20 y 1,30x a 24;
+    //         F_469762049 y F_65537 1,00x a 32, 0,93x a 40 y 1,15x a 48;
+    //         F_12289 y F_7681 0,84x a 192, 1,05x a 224 y 1,32x a 256;
+    //       - aislada: F_998244353 0,92x a 64, 0,97x a 80 y 1,33x a 96;
+    //         F_65537, F_12289 y F_7681 0,75x a 160, 1,01x a 192 y 1,32x a 224
+    //         (en el i5 ganaban ya a 128).
+    //     Los cruces del Zen 3 son los que quedan (medio::UmbralesNewton32):
+    //     amortizada 20 / 48 / 224 con tabla, aislada 88 / 192.  En el i5 eso
+    //     pierde como mucho un 10 % entre los valores de cada máquina.
     //     Hasta la fase 8 estos cuerpos usaban 112 / 224 (80 / 384 con
     //     p < 2^16) y el suelo general de 32.
 #ifdef ALCP_NEWTON32
@@ -4105,10 +4131,11 @@ private:
 #ifdef ALCP_NEWTON32
                 return small >= (amortizado ? kNewton32Amort : kNewton32);
 #else
+                using U = medio::UmbralesNewton32;
                 const bool barata = K.acc64_cabe(small + 1);  // la escolar acumula en 64 bits
-                if (!amortizado) return small >= (barata ? 124 : 72);
-                if (tabla::aplicable(K, n)) return small >= 200;
-                return small >= (barata ? 40 : 20);
+                if (!amortizado) return small >= (barata ? U::aislada_barata : U::aislada_cara);
+                if (tabla::aplicable(K, n)) return small >= U::tabla;
+                return small >= (barata ? U::amortizada_barata : U::amortizada_cara);
 #endif
             }
         }

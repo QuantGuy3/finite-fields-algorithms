@@ -6,8 +6,8 @@
 //      (p < 2^30 con AVX2) y 64 bits (p >= 2^30), también con todos los
 //      coeficientes a p - 1 y con el mayor primo NTT por debajo de 2^30.
 //   2. Reducer, divmod e inverse_series coinciden con la división escolar a
-//      ambos lados de los umbrales nuevos de prefer_newton (20, 40, 72, 124 y
-//      200), con dividendos equilibrados y desequilibrados.
+//      ambos lados de los umbrales nuevos de prefer_newton
+//      (medio::UmbralesNewton32), con dividendos equilibrados y desequilibrados.
 //   3. pow_mod y Composer coinciden con sus versiones escolares.
 //   4. gcd y gcd_ext por half-GCD (productos de matrices con fma2) coinciden
 //      con el Euclides clásico.
@@ -93,14 +93,21 @@ void test_primitivas() {
 }
 
 // --------------------------------------------------------------- 2. división
+// Grados del divisor a los dos lados de cada umbral de Newton (small = n - 1
+// con el dividendo de pow_mod) y algunos fuera de ellos.
+std::vector<std::size_t> grados_division() {
+    using U = medio::UmbralesNewton32;
+    std::vector<std::size_t> g{8, 16, 256, 385};
+    for (std::size_t u : {U::amortizada_cara, U::amortizada_barata, U::aislada_cara, U::aislada_barata, U::tabla})
+        for (std::size_t d : {std::size_t(0), std::size_t(1), std::size_t(2)}) g.push_back(u - 1 + d);
+    return g;
+}
+
 void test_division() {
     for (const char* ps : kPrimos) {
         const Fp64 K{BigInt(ps)};
         bool ok_red = true, ok_div = true, ok_inv = true;
-        for (std::size_t n : {std::size_t(8),   std::size_t(16),  std::size_t(19),  std::size_t(20),  std::size_t(21),
-                              std::size_t(22),  std::size_t(40),  std::size_t(41),  std::size_t(42),  std::size_t(72),
-                              std::size_t(73),  std::size_t(74),  std::size_t(124), std::size_t(125), std::size_t(126),
-                              std::size_t(200), std::size_t(201), std::size_t(202), std::size_t(256), std::size_t(385)}) {
+        for (std::size_t n : grados_division()) {
             if (fft::fft_exponent(K, 2 * n) < 0) continue;
             for (int maximo = 0; maximo < 2; ++maximo) {
                 V mc = vector_fp64(K, n + 1, maximo);
