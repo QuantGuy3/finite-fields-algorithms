@@ -15,6 +15,7 @@
 //   g++ -std=c++23 -O3 -Iinclude bench/calibra_fqtab.cpp -lgmpxx -lgmp -static -o build/calibra_fqtab.exe
 //   build/calibra_fqtab.exe mul
 #include "alcp/alcp.hpp"
+#include "../tests/apoyo.hpp"  // big(): de enteros a BigInt
 
 #include <algorithm>
 #include <chrono>
@@ -23,6 +24,7 @@
 #include <vector>
 
 using namespace alcp;
+using apoyo::big;
 using reloj = std::chrono::steady_clock;
 
 template <class F>
@@ -34,12 +36,6 @@ double mejor_ms(F&& f, int reps) {
         mejor = std::min(mejor, std::chrono::duration<double, std::milli>(reloj::now() - t0).count());
     }
     return mejor;
-}
-
-std::vector<BigInt> big(const std::vector<long>& v) {
-    std::vector<BigInt> r;
-    for (long x : v) r.emplace_back(x);
-    return r;
 }
 
 int main(int argc, char** argv) {
