@@ -17,31 +17,16 @@
 //      y sin ella (2, 3, 7, 101, 2^61-1, 2^127-1), en Fp64, Fp (GMP), FpN2 y
 //      extensiones.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
-
-// ------------------------------------------------- copia del algoritmo anterior
-// El pow_mod de las fases 4-8: cadena de cuadrados de derecha a izquierda, con
-// los productos de la regla Auto (operator*) y un Reducer.
-template <class F>
-Poly<F> pow_mod_anterior(Poly<F> a, BigInt k, const Poly<F>& m) {
-    const F& K = a.field();
-    const typename Poly<F>::Reducer red(m);
-    Poly<F> result = red.reduce(Poly<F>::one(K));
-    a = a % m;
-    while (k > 0) {
-        if (mpz_odd_p(k.get_mpz_t())) result = red.reduce(result * a);
-        k >>= 1;
-        if (k > 0) a = red.reduce(a * a);
-    }
-    return result;
-}
 
 // x^k mod m por definición: k productos por x.
 template <class F>

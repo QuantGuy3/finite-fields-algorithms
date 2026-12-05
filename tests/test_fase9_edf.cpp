@@ -17,6 +17,7 @@
 //   2. factor(): reconstruye la entrada y coincide con la factorización
 //      conocida (los irreducibles con los que se construyó).
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -25,24 +26,11 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
 
 // ------------------------------------------------- copia del algoritmo anterior
-template <class F>
-Poly<F> pow_mod_anterior(Poly<F> a, BigInt k, const Poly<F>& m) {
-    const F& K = a.field();
-    const typename Poly<F>::Reducer red(m);
-    Poly<F> result = red.reduce(Poly<F>::one(K));
-    a = a % m;
-    while (k > 0) {
-        if (mpz_odd_p(k.get_mpz_t())) result = red.reduce(result * a);
-        k >>= 1;
-        if (k > 0) a = red.reduce(a * a);
-    }
-    return result;
-}
-
 // equal_degree_split de las fases 1-8.
 template <class F>
 Poly<F> split_anterior(const Poly<F>& g, int r) {

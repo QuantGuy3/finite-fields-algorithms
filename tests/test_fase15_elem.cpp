@@ -41,12 +41,6 @@ static_assert(Fq64::Elem::kEnLinea == 8 && FqN2::Elem::kEnLinea == 4 && FqN3::El
 #endif
 static_assert(fft::elem_medio<Fq64::Elem> && !fft::elem_medio<FqN2::Elem> && !fft::elem_medio<std::uint64_t>);
 
-template <class K>
-bool menor_elem(const K& F, const typename K::Elem& a, const typename K::Elem& b) {
-    if constexpr (requires { F.menor(a, b); }) return F.menor(a, b);
-    else return a < b;
-}
-
 // ¿Tiene e la forma que debe: n coeficientes, en línea si y solo si caben?
 template <class K>
 bool forma(const K& F, const typename K::Elem& e) {

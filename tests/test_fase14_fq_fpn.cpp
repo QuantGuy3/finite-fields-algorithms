@@ -36,12 +36,6 @@ using namespace apoyo;
 
 namespace {
 
-template <class K>
-bool menor_elem(const K& F, const typename K::Elem& a, const typename K::Elem& b) {
-    if constexpr (requires { F.menor(a, b); }) return F.menor(a, b);
-    else return a < b;
-}
-
 template <class BaseN>
 void test_extension(const BigInt& p, unsigned long n, unsigned long semilla, bool grande, const char* nombre) {
     using FN = FqT<BaseN>;

@@ -15,6 +15,7 @@
 //      misma semilla, la versión nueva y la copia dejan igual el siguiente
 //      rand_below y la caché FFT, con y sin FFT, a ambos lados de deg m = 33.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -22,23 +23,9 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
-
-// ------------------------------------------------- copia del algoritmo anterior
-template <class F>
-Poly<F> pow_mod_anterior(Poly<F> a, BigInt k, const Poly<F>& m) {
-    const F& K = a.field();
-    const typename Poly<F>::Reducer red(m);
-    Poly<F> result = red.reduce(Poly<F>::one(K));
-    a = a % m;
-    while (k > 0) {
-        if (mpz_odd_p(k.get_mpz_t())) result = red.reduce(result * a);
-        k >>= 1;
-        if (k > 0) a = red.reduce(a * a);
-    }
-    return result;
-}
 
 template <class F>
 Poly<F> pow_ingenuo(const Poly<F>& a, unsigned long k, const Poly<F>& m) {

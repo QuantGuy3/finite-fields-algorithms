@@ -17,6 +17,7 @@
 // 2147483647 (camino AVX2 si la CPU lo tiene y se compila con optimización) y,
 // de control, 2147483659 y 2^61 - 1 (camino escalar).
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using P = Poly<Fp64>;
 using W = std::uint64_t;
 using W128 = unsigned __int128;
@@ -218,15 +220,6 @@ void test_piezas(const char* ps) {
 
 // ------------------------------------------------------------ 2. gcd
 // Referencias con divmod_school (genérico, no pasa por euclides::).
-P gcd_ref(P a, P b) {
-    while (!b.is_zero()) {
-        P r = a.divmod_school(b).second;
-        a = std::move(b);
-        b = std::move(r);
-    }
-    return a.is_zero() ? a : a.monic();
-}
-
 P::ExtGcd gcd_ext_ref(const P& a, const P& b) {
     const Fp64& K = a.field();
     P r0 = a, r1 = b, x0 = P::one(K), x1 = P::zero(K), y0 = P::zero(K), y1 = P::one(K);
@@ -256,14 +249,14 @@ void test_gcd(const char* ps) {
         if (caliente) (void)(P::random(K, 300) * P::random(K, 300));  // llena la caché FFT si hay NTT
         for (int d : {1, 2, 5, 13, 31, 64, 97, 130, 301, 600}) {
             const P a = P::random(K, d + 1), b = P::random(K, d);
-            const P gr = gcd_ref(a, b);
+            const P gr = mcd_escolar(a, b);
             ok = ok && P::gcd_classic(a, b) == gr && P::gcd(a, b) == gr;
             const auto er = gcd_ext_ref(a, b);
             ok = ok && igual(P::gcd_ext_classic(a, b), er) && igual(P::gcd_ext(a, b), er);
             // Con factor común (mcd no trivial) y cocientes de grado > 1.
             const P g = P::random(K, d / 3 + 1);
             const P x = g.mul_school(P::random(K, d)), y = g.mul_school(P::random(K, std::max(0, d - 3)));
-            const P gr2 = gcd_ref(x, y);
+            const P gr2 = mcd_escolar(x, y);
             ok = ok && P::gcd_classic(x, y) == gr2 && P::gcd(x, y) == gr2;
             const auto er2 = gcd_ext_ref(x, y);
             ok = ok && igual(P::gcd_ext_classic(x, y), er2) && igual(P::gcd_ext(x, y), er2);
@@ -274,8 +267,8 @@ void test_gcd(const char* ps) {
         std::vector<W> vb(399, pm1);
         vb[100] = 0;
         const P C(K, vb);
-        ok = ok && P::gcd_classic(A, C) == gcd_ref(A, C) && igual(P::gcd_ext_classic(A, C), gcd_ext_ref(A, C));
-        ok = ok && P::gcd_classic(A, B) == gcd_ref(A, B) && igual(P::gcd_ext(A, B), gcd_ext_ref(A, B));
+        ok = ok && P::gcd_classic(A, C) == mcd_escolar(A, C) && igual(P::gcd_ext_classic(A, C), gcd_ext_ref(A, C));
+        ok = ok && P::gcd_classic(A, B) == mcd_escolar(A, B) && igual(P::gcd_ext(A, B), gcd_ext_ref(A, B));
     }
     CHECK_MSG(ok, ("gcd y gcd_ext (g, x, y) = referencia" + tag).c_str());
 }

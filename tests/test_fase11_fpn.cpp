@@ -292,14 +292,6 @@ void test_acumulador(const BigInt& p) {
 // ---------------------------------------------------------------------------
 // 4. Polinomios
 // ---------------------------------------------------------------------------
-template <class A, class B, std::size_t N>
-bool mismos_factores(const A& fa, const B& fb, const FpN<N>& F) {
-    bool ok = fa.factors.size() == fb.factors.size() && F.to_bigint(fb.leading) == fa.leading;
-    for (std::size_t i = 0; ok && i < fa.factors.size(); ++i)
-        ok = big(fb.factors[i].first) == big(fa.factors[i].first) && fb.factors[i].second == fa.factors[i].second;
-    return ok;
-}
-
 template <std::size_t N>
 void test_polinomios(const BigInt& p, unsigned long semilla, bool grande) {
     using PF = Poly<FpN<N>>;

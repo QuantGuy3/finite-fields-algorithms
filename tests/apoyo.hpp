@@ -138,6 +138,49 @@ alcp::Poly<F> mcd_clasico(alcp::Poly<F> a, alcp::Poly<F> b) {
     return a.is_zero() ? a : a.monic();
 }
 
+// ¿Es a menor que b en el orden canónico del cuerpo? (menor() si existe; si no, operator<).
+template <class K>
+bool menor_elem(const K& F, const typename K::Elem& a, const typename K::Elem& b) {
+    if constexpr (requires { F.menor(a, b); }) return F.menor(a, b);
+    else return a < b;
+}
+
+// Euclides con divmod_school (genérico, no pasa por euclides::): referencia lenta.
+template <class F>
+alcp::Poly<F> mcd_escolar(alcp::Poly<F> a, alcp::Poly<F> b) {
+    while (!b.is_zero()) {
+        alcp::Poly<F> r = a.divmod_school(b).second;
+        a = std::move(b);
+        b = std::move(r);
+    }
+    return a.is_zero() ? a : a.monic();
+}
+
+// a^k mod m: cadena de cuadrados con los productos de la regla Auto y un Reducer
+// (el pow_mod de las fases 4-8).
+template <class F>
+alcp::Poly<F> pow_mod_anterior(alcp::Poly<F> a, BigInt k, const alcp::Poly<F>& m) {
+    const F& K = a.field();
+    const typename alcp::Poly<F>::Reducer red(m);
+    alcp::Poly<F> result = red.reduce(alcp::Poly<F>::one(K));
+    a = a % m;
+    while (k > 0) {
+        if (mpz_odd_p(k.get_mpz_t())) result = red.reduce(result * a);
+        k >>= 1;
+        if (k > 0) a = red.reduce(a * a);
+    }
+    return result;
+}
+
+// ¿Dan fa (cuerpo de referencia) y fb (cuerpo F) la misma factorización?
+template <class A, class B, class K>
+bool mismos_factores(const A& fa, const B& fb, const K& F) {
+    bool ok = fa.factors.size() == fb.factors.size() && F.to_bigint(fb.leading) == fa.leading;
+    for (std::size_t i = 0; ok && i < fa.factors.size(); ++i)
+        ok = big(fb.factors[i].first) == big(fa.factors[i].first) && fb.factors[i].second == fa.factors[i].second;
+    return ok;
+}
+
 }  // namespace apoyo
 
 #define CHECK_THROWS(Ex, expr) CHECK_MSG(::apoyo::throws_exactly<Ex>([&] { (void)(expr); }), "lanza " #Ex ": " #expr)
