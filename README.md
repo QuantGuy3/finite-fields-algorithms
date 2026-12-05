@@ -49,6 +49,8 @@ Trabajo sobre el port C++ y el binding pybind11. Las prácticas originales de `p
 | Fase 12 (rama `feature/gcd-ext-en-sitio`) | Euclides extendido en sitio en los cuerpos que no son `Fp64`: `gcd_ext` clásico 1,2-2,5x hasta grado 128 y 1,4-1,8x con GMP; umbrales del half-GCD de `gcd_ext` recalibrados (en FqTab era hasta 1,9 veces más lento que el clásico) | [docs/optimizacion/fase12.md](docs/optimizacion/fase12.md) |
 | Fase 13 (rama `feature/multiplicidad-por-cofactor`) | Multiplicidades de `factor()` a partir del cofactor: `factor` 1,03-1,10x con cuerpos pequeños | [docs/optimizacion/fase13.md](docs/optimizacion/fase13.md) |
 | Fase 14 (rama `feature/fq-sobre-fpn`) | Extensiones F_(p^n) con p de 63 a 256 bits sobre `FpN` en lugar de GMP: producto de elementos 2,0-3,1x, `gcd` 2,1-3,7x, `factor` 2,2-2,8x | [docs/optimizacion/fase14.md](docs/optimizacion/fase14.md) |
+| Fase 15 (rama `feature/fq-elementos-en-linea`) | Elementos de F_(p^n) con los coeficientes dentro del objeto, sin reservas de memoria: suma de elementos 3,0-6,6x, `gcd` 1,15-1,9x, `factor` 1,25-1,56x | [docs/optimizacion/fase15.md](docs/optimizacion/fase15.md) |
+| Fase 16 (rama `refactor/limpieza`) | NTT AVX2 de 32 bits en las transformadas fijas y umbral de hilos de la NTT: `divmod` 4,24x y producto de grado 2048 2,37x con p = 998244353 | [docs/optimizacion/fase16.md](docs/optimizacion/fase16.md) |
 
 ### Uso rápido
 

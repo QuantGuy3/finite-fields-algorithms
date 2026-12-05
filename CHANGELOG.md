@@ -12,7 +12,7 @@ expone como `alcp_native.__version__`, y el paquete `alcp` declara la misma.
 
 ## [Sin publicar]
 
-Fases 9 a 14; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
+Fases 9 a 16; aún sin versión. La 9 y la 10 están integradas en `develop`; el informe de cada
 una está en `docs/optimizacion/`. No cambian los resultados: son los mismos bit a bit y el
 generador aleatorio se consume igual. La fase 11 añade dos cuerpos y dos valores de la
 propiedad `backend` (ver «Añadido»).
@@ -47,6 +47,14 @@ propiedad `backend` (ver «Añadido»).
 - **Fase 14** (rama `feature/fq-sobre-fpn`, pendiente de integrar; informe en
   `docs/optimizacion/fase14.md`): las extensiones F_(p^n) con p de 63 a 256 bits dejan de ir
   por GMP. Producto de elementos 2,0-3,1x, `gcd` 2,1-3,7x, `factor` 2,2-2,8x.
+- **Fase 15** (rama `feature/fq-elementos-en-linea`, pendiente de integrar; informe en
+  `docs/optimizacion/fase15.md`): los elementos de `FqT` sobre `Fp64` y `FpN` guardan hasta
+  64 bytes de coeficientes dentro del objeto (`VecCorto`). Suma de elementos 3,0-6,6x, `gcd`
+  1,15-1,9x, `factor` 1,25-1,56x.
+- **Fase 16** (rama `refactor/limpieza`, pendiente de integrar; informe en
+  `docs/optimizacion/fase16.md`): las transformadas fijas usan la NTT AVX2 de 32 bits y la NTT
+  en palabras solo lanza hilos desde 2^15 puntos (2^17 con AVX2). Umbrales recalibrados en el
+  Zen 3. `fp.ntt.divmod.d2000_1000` 4,24x y `fp.ntt.mul_auto.d2048` 2,37x en la suite.
 
 ### Añadido
 - **`FpN<3>` y `FpN<4>`** (`alcp/fpn.hpp`, fase 11): cuerpo primo de tamaño fijo para p de 129
