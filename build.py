@@ -107,6 +107,8 @@ BUILD = RAIZ / "build"
 VECTORES = BUILD / "oracle_vectors.txt"
 COV = BUILD / "cov"
 INFORME_COV = BUILD / "coverage-cpp"
+# LCOV para crapper (ub-mode), que busca coverage/**/lcov.info en la raíz.
+LCOV_CPP = RAIZ / "coverage" / "cpp" / "lcov.info"
 
 ES_WINDOWS = os.name == "nt"
 EXE = ".exe" if ES_WINDOWS else ""
@@ -830,7 +832,8 @@ def con_modulo_temporal(instrumentado: Path, accion):
                      "ejecuta «python build.py module»")
 
 
-def paso_cov_cpp(op: Opciones, timeout: float = 1800) -> Paso:
+# Instrumentado con -O0, test_fase7_fq tarda más de 1800 s (25-nov-2026).
+def paso_cov_cpp(op: Opciones, timeout: float = 7200) -> Paso:
     comprobar_compilador()
     gcov = ejecutable_gcov()
     asegurar_gcovr()
@@ -921,6 +924,7 @@ def paso_cov_cpp(op: Opciones, timeout: float = 1800) -> Paso:
     if INFORME_COV.exists():
         borrar(INFORME_COV)
     INFORME_COV.mkdir(parents=True)
+    LCOV_CPP.parent.mkdir(parents=True, exist_ok=True)
     resumen = INFORME_COV / "resumen.txt"
     # Fase 7: gcov se ejecuta aquí en formato de TEXTO y gcovr lee esos
     # ficheros (--gcov-use-existing-files).  Con el formato JSON que gcovr pide
@@ -953,6 +957,10 @@ def paso_cov_cpp(op: Opciones, timeout: float = 1800) -> Paso:
            # Las cabeceras se instancian en varias unidades de traducción.
            "--merge-mode-functions", "separate",
            "--exclude-throw-branches", "--exclude-unreachable-branches",
+           # Las cuentas enormes son reales (polynomial.hpp:242 pasa 5.700
+           # millones de veces en los tests); gcovr las toma por corruptas.
+           "--gcov-ignore-parse-errors=suspicious_hits.warn_once_per_file",
+           "--lcov", str(LCOV_CPP),
            "--html-details", str(INFORME_COV / "index.html"),
            "--html-title", "Cobertura C++ de alcp",
            "--txt", str(resumen),

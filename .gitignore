@@ -33,3 +33,5 @@ coverage.xml
 
 # vectores del oráculo: ahora se generan en build/ (python build.py oracle)
 python-bindings/oracle_vectors.txt
+# LCOV de build.py cov-cpp para crapper
+coverage/
