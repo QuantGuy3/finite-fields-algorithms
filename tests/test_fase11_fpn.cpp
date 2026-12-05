@@ -29,6 +29,7 @@
 // los valores de los bits libres de la palabra alta (de 0 a 63).
 #include "alcp/alcp.hpp"
 #include "apoyo.hpp"
+#include "apoyo_fpn.hpp"
 #include "check.hpp"
 
 #include <cstdint>
@@ -47,7 +48,6 @@ using Rng = RngRecortado;  // below() recorta los bits sobrantes de la palabra a
 
 using PG = Poly<Fp>;
 
-BigInt pot2(unsigned k) { return BigInt(1) << k; }
 BigInt siguiente(BigInt x) {
     mpz_nextprime(x.get_mpz_t(), x.get_mpz_t());
     return x;
@@ -92,6 +92,42 @@ std::vector<BigInt> primos() {
     return v;
 }
 
+// Lo propio de FpN<N> en las secciones 4 y 5 (comunes con la fase 7, en
+// apoyo_fpn.hpp).
+template <std::size_t N>
+struct PerfilFpN {
+    using Cuerpo = FpN<N>;
+    using Generador = Rng;
+    using PF = Poly<FpN<N>>;
+
+    static std::string etiqueta(const BigInt& p) { return " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")"; }
+
+    static std::vector<int> grados(Tamano tamano) { return grados_segun(tamano, {0, 1, 3, 7, 20, 31, 33, 70, 140}, {600}); }
+    static std::vector<int> grados_factor(Tamano tamano) { return grados_segun(tamano, {1, 6, 13, 20}, {40}); }
+
+    // pow_mod con la base x (el camino propio de x^k mod m).
+    static void tras_pow_mod(const Fp& G, const FpN<N>& F, const PG& b, const PF& fb, const BigInt& k,
+                             const std::string& tag) {
+        CHECK_MSG(big(PF::pow_mod(PF::variable(F), k, fb)) == big(PG::pow_mod(PG::variable(G), k, b)),
+                  ("pow_mod con base x" + tag).c_str());
+    }
+
+    // FFT explícita con 4096 puntos (si el cuerpo la admite): desde ese
+    // tamaño las dos transformadas directas van en hilos distintos.
+    static void con_grados_grandes(const PG& a, const PG& c, const PF& fa, const PF& fb, const std::string& tag) {
+        CHECK_MSG(big(fa.mul(fb, MulAlgo::FFT)) == big(c) && big(fa.mul(fa, MulAlgo::FFT)) == big(a * a),
+                  ("producto FFT de 4096 puntos" + tag).c_str());
+    }
+
+    // Tamaños que en Fp cubren todas las ramas: sin raíz (20x20; 40x40 y
+    // 100x100, Kronecker), FFT usada (20x60 con p < 2^62; 20x200 con la NTT
+    // multi-limb) y raíz pedida sin usarla (5x200).
+    static Tamanos productos_en_frio() {
+        return {{20, 20}, {40, 40}, {100, 100}, {20, 60}, {20, 200}, {5, 200}, {10, 150}, {16, 49}, {8, 57}, {8, 121}, {8, 122}};
+    }
+    static Tamanos divisiones_en_frio() { return {{300, 140}, {90, 60}, {40, 12}}; }
+};
+
 // ---------------------------------------------------------------------------
 // 1. Elementos
 // ---------------------------------------------------------------------------
@@ -100,63 +136,37 @@ void test_elementos(const BigInt& p) {
     Fp G(p);
     FpN<N> F(p);
     Rng R{static_cast<std::uint64_t>(mpz_get_ui(p.get_mpz_t())) * 31 + 7 + N};
-    const std::string tag = " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")";
-    // Operandos extremos y aleatorios.
-    std::vector<BigInt> xs = {BigInt(0), BigInt(1), BigInt(2) % p, p - 2, p - 1, (p - 1) / 2, (p + 1) / 2};
-    for (unsigned k : {32u, 63u, 64u, 65u, 127u, 128u, 129u, 191u, 192u, 193u, 255u})
-        if (bit_length(p) > k) xs.push_back(pot2(k) % p), xs.push_back((pot2(k) - 1) % p);
-    for (int i = 0; i < 300; ++i) xs.push_back(R.below(p));
+    const std::string tag = PerfilFpN<N>::etiqueta(p);
+    const auto xs = operandos_de_prueba(p, {32, 63, 64, 65, 127, 128, 129, 191, 192, 193, 255}, R);
     bool ok = true;
     for (std::size_t i = 0; i < xs.size() && ok; ++i) {
         const BigInt& x = xs[i];
         const BigInt& y = xs[(i * 7 + 3) % xs.size()];
         const auto a = F.from_int(x), b = F.from_int(y);
-        ok = ok && F.to_bigint(a) == x && F.to_string(a) == G.to_string(x);
-        ok = ok && F.to_bigint(F.add(a, b)) == G.add(x, y);
-        ok = ok && F.to_bigint(F.sub(a, b)) == G.sub(x, y) && F.to_bigint(F.sub(b, a)) == G.sub(y, x);
-        ok = ok && F.to_bigint(F.neg(a)) == G.neg(x);
-        ok = ok && F.to_bigint(F.mul(a, b)) == G.mul(x, y) && F.to_bigint(F.mul(a, a)) == G.mul(x, x);
+        ok = ok && aritmetica_igual(F, G, a, b, x, y);
         ok = ok && F.eq(a, b) == G.eq(x, y) && F.menor(a, b) == (x < y) && (a == b) == (x == y);
-        ok = ok && F.is_zero(a) == G.is_zero(x) && F.is_one(a) == G.is_one(x);
-        if (y != 0) {
-            ok = ok && F.to_bigint(F.inv(b)) == G.inv(y);
-            ok = ok && F.to_bigint(F.div(a, b)) == G.div(x, y);
-        }
+        ok = ok && ceros_e_inversos_iguales(F, G, a, b, x, y);
         // Exponentes con signo, de una palabra (binario) y de varias (ventana
         // de 4 bits, con dígitos nulos y con todos los dígitos a 15).
-        for (const BigInt& k : std::vector<BigInt>{BigInt(0), BigInt(1), BigInt(2), BigInt(15), BigInt(16), BigInt(-1), BigInt(-3),
-                                pot2(64) - 1, pot2(64), pot2(64) + 1, pot2(200), pot2(260) - 1, p - 2, p - 1, p,
-                                p * p + 12345, R.bits(300) - pot2(299), -(p * p * 3)}) {
-            if (x != 0 || k >= 0) ok = ok && F.to_bigint(F.pow(a, k)) == G.pow(x, k);
-        }
+        const std::vector<BigInt> ks = {BigInt(0), BigInt(1), BigInt(2), BigInt(15), BigInt(16), BigInt(-1), BigInt(-3),
+                                        pot2(64) - 1, pot2(64), pot2(64) + 1, pot2(200), pot2(260) - 1, p - 2, p - 1, p,
+                                        p * p + 12345, R.bits(300) - pot2(299), -(p * p * 3)};
+        ok = ok && potencias_iguales(F, G, a, x, ks);
         // from_int de enteros negativos, enormes y de 1 a 9 palabras.
         const BigInt z = (R.below(p) - p * 3) * pot2(400) - 5;
-        for (const BigInt& w : std::vector<BigInt>{z, BigInt(-z), x + p, x + p * 5, BigInt(-x), BigInt(-x - p * 7), R.bits(64), R.bits(128),
-                                R.bits(129), R.bits(192), R.bits(256), BigInt(-R.bits(256)), R.bits(257), R.bits(384),
-                                R.bits(385), R.bits(512), R.bits(513), R.bits(576), pot2(192) - 1, pot2(256) - 1,
-                                pot2(384) - 1, pot2(512) - 1})
-            ok = ok && F.to_bigint(F.from_int(w)) == G.from_int(w);
+        const std::vector<BigInt> ws = {z, BigInt(-z), x + p, x + p * 5, BigInt(-x), BigInt(-x - p * 7), R.bits(64), R.bits(128),
+                                        R.bits(129), R.bits(192), R.bits(256), BigInt(-R.bits(256)), R.bits(257), R.bits(384),
+                                        R.bits(385), R.bits(512), R.bits(513), R.bits(576), pot2(192) - 1, pot2(256) - 1,
+                                        pot2(384) - 1, pot2(512) - 1};
+        ok = ok && from_int_igual(F, G, ws);
     }
     CHECK_MSG(ok, ("elementos de FpN = Fp" + tag).c_str());
-    // from_i64 (conversión directa del binding) = from_int, también en los bordes.
-    bool oki = true;
-    for (long long v : {0LL, 1LL, -1LL, 7LL, -7LL, (1LL << 62), -(1LL << 62), 9223372036854775807LL,
+    comprueba_from_i64(F, G,
+                       {0LL, 1LL, -1LL, 7LL, -7LL, (1LL << 62), -(1LL << 62), 9223372036854775807LL,
                         -9223372036854775807LL - 1, -9223372036854775807LL, static_cast<long long>(R.next()),
-                        static_cast<long long>(R.next())}) {
-        BigInt b;
-        const std::uint64_t mag = v >= 0 ? static_cast<std::uint64_t>(v) : 0ULL - static_cast<std::uint64_t>(v);
-        mpz_import(b.get_mpz_t(), 1, -1, 8, 0, 0, &mag);
-        if (v < 0) b = -b;
-        oki = oki && F.from_i64(v) == F.from_int(b) && F.to_bigint(F.from_i64(v)) == G.from_int(b);
-    }
-    CHECK_MSG(oki, ("from_i64" + tag).c_str());
-    CHECK(F.to_bigint(F.pow(F.zero(), BigInt(0))) == 1);
-    CHECK(F.is_zero(F.pow(F.zero(), BigInt(5))));
-    CHECK(F.is_one(F.one()) && F.is_zero(F.zero()) && F.eq(F.one(), F.one()));
-    CHECK(F.cardinality() == p && F.characteristic() == p);
-    CHECK_MSG(F.fft_capacity() == G.fft_capacity(), ("fft_capacity" + tag).c_str());
-    const auto tres = F.from_int(BigInt(3));
-    CHECK(F.pth_root(tres) == tres);
+                        static_cast<long long>(R.next())},
+                       tag);
+    comprueba_constantes(F, G, p, tag);
     // canonico: las palabras del representante en [0, p).
     const auto can = F.canonico(F.from_int(p - 2));
     BigInt cb;
@@ -213,7 +223,7 @@ void test_acumulador(const BigInt& p) {
     using Acc = typename FpN<N>::Acc;
     FpN<N> F(p);
     Rng R{99 + static_cast<std::uint64_t>(mpz_get_ui(p.get_mpz_t())) + N};
-    const std::string tag = " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")";
+    const std::string tag = PerfilFpN<N>::etiqueta(p);
     bool ok = true;
     const std::uint64_t M = ~std::uint64_t(0);
     const std::size_t W = 2 * N + 1;
@@ -290,240 +300,15 @@ void test_acumulador(const BigInt& p) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Polinomios
+// 4. Polinomios y 5. FFT: test_polinomios y test_fft (apoyo_fpn.hpp) con PerfilFpN<N>
 // ---------------------------------------------------------------------------
-template <std::size_t N>
-void test_polinomios(const BigInt& p, unsigned long semilla, bool grande) {
-    using PF = Poly<FpN<N>>;
-    Fp G(p);
-    FpN<N> F(p);
-    Rng R{semilla};
-    const std::string tag = " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")";
-    std::vector<int> grados = {0, 1, 3, 7, 20, 31, 33, 70, 140};
-    if (grande) grados.push_back(600);
-    for (int d : grados) {
-        const auto ai = rand_ints(R, p, static_cast<std::size_t>(d) + 1);
-        const auto bi = rand_ints(R, p, static_cast<std::size_t>(d / 2) + 2);
-        PG a = PG::from_ints(G, ai), b = PG::from_ints(G, bi);
-        PF fa = PF::from_ints(F, ai), fb = PF::from_ints(F, bi);
-        CHECK_MSG(big(fa) == big(a), ("from_ints" + tag).c_str());
-        for (MulAlgo al : {MulAlgo::Auto, MulAlgo::Schoolbook, MulAlgo::Karatsuba, MulAlgo::FFT, MulAlgo::Kronecker})
-            CHECK_MSG(big(fa.mul(fb, al)) == big(a.mul(b, al)), ("mul" + tag).c_str());
-        CHECK_MSG(big(fa * fa) == big(a * a), ("cuadrado" + tag).c_str());
-        CHECK_MSG(big(fa + fb) == big(a + b) && big(fa - fb) == big(a - b) && big(fb - fa) == big(b - a),
-                  ("suma/resta" + tag).c_str());
-        CHECK_MSG(big(-fa) == big(-a), ("opuesto" + tag).c_str());
-        if (!b.is_zero()) {
-            auto [q, r] = a.divmod(b);
-            auto [fq, fr] = fa.divmod(fb);
-            auto [nq, nr] = fa.divmod_newton(fb);
-            CHECK_MSG(big(fq) == big(q) && big(fr) == big(r) && big(nq) == big(q) && big(nr) == big(r),
-                      ("divmod" + tag).c_str());
-        }
-        CHECK_MSG(big(PF::gcd(fa, fb)) == big(PG::gcd(a, b)), ("gcd" + tag).c_str());
-        auto e = PG::gcd_ext(a, b);
-        auto fe = PF::gcd_ext(fa, fb);
-        CHECK_MSG(big(fe.g) == big(e.g) && big(fe.x) == big(e.x) && big(fe.y) == big(e.y), ("gcd_ext" + tag).c_str());
-        CHECK_MSG(big(fa.derivative()) == big(a.derivative()) && big(fa.monic()) == big(a.monic()),
-                  ("derivative/monic" + tag).c_str());
-        const BigInt x0 = R.below(p);
-        CHECK_MSG(F.to_bigint(fa.evaluate(F.from_int(x0))) == a.evaluate(G.from_int(x0)), ("evaluate" + tag).c_str());
-        if (d <= 33) CHECK_MSG(big(fb.compose(fb)) == big(b.compose(b)), ("compose" + tag).c_str());
-        if (b.degree() >= 1 && d <= 140) {
-            const BigInt k = p * p + 12345;
-            CHECK_MSG(big(PF::pow_mod(fa, k, fb)) == big(PG::pow_mod(a, k, b)), ("pow_mod" + tag).c_str());
-            CHECK_MSG(big(PF::pow_mod(PF::variable(F), k, fb)) == big(PG::pow_mod(PG::variable(G), k, b)),
-                      ("pow_mod con base x" + tag).c_str());
-            CHECK_MSG(big(fb.pow(BigInt(3))) == big(b.pow(BigInt(3))), ("pow" + tag).c_str());
-            const PG g = PG::gcd(a, b);
-            if (g.degree() == 0) CHECK_MSG(big(PF::inv_mod(fa, fb)) == big(PG::inv_mod(a, b)), ("inv_mod" + tag).c_str());
-        }
-        CHECK_MSG(fa.to_string() == a.to_string(), ("to_string" + tag).c_str());
-    }
-    // Half-GCD, Kronecker y Newton (grados por encima de todos los umbrales).
-    if (grande) {
-        const auto ai = rand_ints(R, p, 1300), bi = rand_ints(R, p, 1100);
-        PG a = PG::from_ints(G, ai), b = PG::from_ints(G, bi);
-        PF fa = PF::from_ints(F, ai), fb = PF::from_ints(F, bi);
-        auto e = PG::gcd_ext_classic(a, b);
-        auto fe = PF::gcd_ext(fa, fb);
-        CHECK_MSG(big(fe.g) == big(e.g) && big(fe.x) == big(e.x) && big(fe.y) == big(e.y),
-                  ("gcd_ext con half-GCD" + tag).c_str());
-        const PG c = a * b;
-        const PF fc = fa * fb;
-        CHECK_MSG(big(fc) == big(c), ("producto de Kronecker 1300x1100" + tag).c_str());
-        CHECK_MSG(big(PF::gcd(fc, fa * fa)) == big(PG::gcd(c, a * a)), ("gcd de grado ~2600" + tag).c_str());
-        auto [q, r] = (c * c).divmod(a);
-        auto [fq, fr] = (fc * fc).divmod(fa);
-        CHECK_MSG(big(fq) == big(q) && big(fr) == big(r), ("divmod de Newton" + tag).c_str());
-        // FFT explícita con 4096 puntos (si el cuerpo la admite): desde ese
-        // tamaño las dos transformadas directas van en hilos distintos.
-        CHECK_MSG(big(fa.mul(fb, MulAlgo::FFT)) == big(c) && big(fa.mul(fa, MulAlgo::FFT)) == big(a * a),
-                  ("producto FFT de 4096 puntos" + tag).c_str());
-    }
-    // Factorización e irreducibilidad, con la misma semilla en los dos cuerpos.
-    for (int d : {1, 6, 13, 20, 40}) {
-        if (d == 40 && !grande) continue;
-        auto ci = rand_ints(R, p, static_cast<std::size_t>(d) + 1);
-        ci.back() = 1;
-        PG f = PG::from_ints(G, ci);
-        f = f * f * PG::from_ints(G, rand_ints(R, p, 4));
-        if (f.is_zero()) continue;
-        PF ff = PF::from_ints(F, big(f));
-        set_seed(semilla + 1);
-        auto fac = f.factor();
-        set_seed(semilla + 1);
-        auto ffac = ff.factor();
-        CHECK_MSG(mismos_factores(fac, ffac, F), ("factor (mismo orden canónico)" + tag).c_str());
-        CHECK_MSG(ff.is_irreducible() == f.is_irreducible() && ff.is_squarefree() == f.is_squarefree(),
-                  ("is_irreducible/is_squarefree" + tag).c_str());
-        CHECK_MSG(big(ff.radical()) == big(f.radical()), ("radical" + tag).c_str());
-        const PG rg = f.radical().monic();
-        const PF rf = ff.radical().monic();
-        const auto dg = rg.distinct_degree();
-        const auto df = rf.distinct_degree();
-        bool okd = dg.size() == df.size();
-        for (std::size_t i = 0; okd && i < dg.size(); ++i) okd = dg[i].first == df[i].first && big(dg[i].second) == big(df[i].second);
-        CHECK_MSG(okd, ("distinct_degree" + tag).c_str());
-        for (std::size_t i = 0; okd && i < dg.size(); ++i) {
-            set_seed(semilla + 5);
-            const auto eg = dg[i].second.equal_degree(dg[i].first);
-            set_seed(semilla + 5);
-            const auto ef = df[i].second.equal_degree(df[i].first);
-            bool oke = eg.size() == ef.size();
-            for (std::size_t j = 0; oke && j < eg.size(); ++j) oke = big(eg[j]) == big(ef[j]);
-            CHECK_MSG(oke, ("equal_degree" + tag).c_str());
-        }
-        for (const auto& [u, m] : fac.factors) {
-            const PF fu = PF::from_ints(F, big(u));
-            CHECK_MSG(ff.multiplicity(fu) == f.multiplicity(u) && fu.is_irreducible() == u.is_irreducible(),
-                      ("multiplicity/is_irreducible de los factores" + tag).c_str());
-        }
-        // El generador queda en el mismo estado: el siguiente aleatorio coincide.
-        set_seed(semilla + 2);
-        (void)f.factor();
-        const BigInt sig = rand_below(pot2(64));
-        set_seed(semilla + 2);
-        (void)ff.factor();
-        CHECK_MSG(rand_below(pot2(64)) == sig, ("mismo consumo del generador en factor" + tag).c_str());
-    }
-    // P::random y K.random con la misma semilla.
-    set_seed(semilla + 3);
-    const PG rg = PG::random(G, 50);
-    const BigInt rgx = G.random();
-    const BigInt sig = rand_below(pot2(64));
-    set_seed(semilla + 3);
-    const PF rf = PF::random(F, 50);
-    const BigInt rfx = F.to_bigint(F.random());
-    CHECK_MSG(big(rf) == big(rg) && rfx == rgx && rand_below(pot2(64)) == sig, ("P::random y K.random" + tag).c_str());
-}
-
-// ---------------------------------------------------------------------------
-// 5. FFT y generador en frío
-// ---------------------------------------------------------------------------
-template <std::size_t N>
-void test_fft(const BigInt& p, unsigned long semilla) {
-    using PF = Poly<FpN<N>>;
-    const std::string tag = " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")";
-    Rng R{semilla};
-    // 5a. fft_base_root y tablas en cuerpos nuevos con la misma semilla.
-    {
-        set_seed(semilla);
-        Fp G(p);
-        const BigInt raiz = G.fft_base_root();
-        const BigInt sig = rand_below(pot2(64));
-        set_seed(semilla);
-        FpN<N> F(p);
-        CHECK_MSG(F.to_bigint(F.fft_base_root()) == raiz, ("fft_base_root" + tag).c_str());
-        CHECK_MSG(rand_below(pot2(64)) == sig, ("consumo del generador en fft_base_root" + tag).c_str());
-        const unsigned long kmax = std::min<unsigned long>(G.fft_capacity(), 8);
-        bool ok = true;
-        for (unsigned long k = 0; k <= kmax; ++k) {
-            const auto& tg = fft::tables(G, k);
-            const auto& tf = fft::tables(F, k);
-            ok = ok && tg.fwd.size() == tf.fwd.size() && G.to_bigint(tg.inv_n) == F.to_bigint(tf.inv_n);
-            for (std::size_t i = 0; ok && i < tg.fwd.size(); ++i)
-                ok = tg.fwd[i] == F.to_bigint(tf.fwd[i]) && tg.inv[i] == F.to_bigint(tf.inv[i]);
-        }
-        CHECK_MSG(ok, ("fft::tables" + tag).c_str());
-        // dft / idft (fast.hpp) con la misma raíz.
-        if (kmax >= 3) {
-            const auto ai = rand_ints(R, p, 8);
-            std::vector<typename FpN<N>::Elem> af;
-            for (const auto& x : ai) af.push_back(F.from_int(x));
-            const BigInt g = G.pow(raiz, pot2(static_cast<unsigned>(G.fft_capacity() - 3)));
-            const auto dg = fast::dft(G, g, 3, ai);
-            const auto df = fast::dft(F, F.from_int(g), 3, af);
-            bool okd = dg.size() == df.size();
-            for (std::size_t i = 0; okd && i < dg.size(); ++i) okd = dg[i] == F.to_bigint(df[i]);
-            const auto vf = fast::idft(F, F.from_int(g), 3, df);
-            for (std::size_t i = 0; okd && i < vf.size(); ++i) okd = F.to_bigint(vf[i]) == ai[i];
-            CHECK_MSG(okd, ("fast::dft/idft" + tag).c_str());
-        }
-    }
-    // 5b. Producto en frío con la regla Auto: FpN no usa la FFT, pero pide la
-    // raíz exactamente cuando la pediría Poly<Fp>.  Tamaños que en Fp cubren
-    // todas las ramas: sin raíz (20x20; 40x40 y 100x100, Kronecker), FFT usada
-    // (20x60 con p < 2^62; 20x200 con la NTT multi-limb) y raíz pedida sin
-    // usarla (5x200).
-    int construidas = 0;
-    for (auto [na, nb] : std::vector<std::pair<std::size_t, std::size_t>>{{20, 20}, {40, 40}, {100, 100}, {20, 60}, {20, 200}, {5, 200}, {10, 150}, {16, 49}, {8, 57}, {8, 121}, {8, 122}}) {
-        const auto ai = rand_ints(R, p, na), bi = rand_ints(R, p, nb);
-        set_seed(semilla + 10);
-        Fp G(p);
-        const PG c = PG::from_ints(G, ai).mul(PG::from_ints(G, bi), MulAlgo::Schoolbook);
-        const bool vacia_g0 = G.fft_cache_.empty();
-        const PG d = PG::from_ints(G, ai) * PG::from_ints(G, bi);
-        const bool vacia_g = G.fft_cache_.empty();
-        const BigInt sig = rand_below(pot2(64));
-        set_seed(semilla + 10);
-        FpN<N> F(p);
-        const PF fc = PF::from_ints(F, ai).mul(PF::from_ints(F, bi), MulAlgo::Schoolbook);
-        const bool vacia_f0 = F.fft_cache_.empty();
-        const PF fd = PF::from_ints(F, ai) * PF::from_ints(F, bi);
-        CHECK_MSG(big(fc) == big(c) && big(fd) == big(d), ("producto en frío" + tag).c_str());
-        CHECK_MSG(vacia_g0 && vacia_f0 && vacia_g == F.fft_cache_.empty(), ("estado de fft_cache_ en frío" + tag).c_str());
-        CHECK_MSG(rand_below(pot2(64)) == sig, ("consumo del generador en mul en frío" + tag).c_str());
-        construidas += vacia_g ? 0 : 1;
-        // Con la caché ya llena, mul con FFT explícita (si cabe) da lo mismo.
-        CHECK_MSG(big(PF::from_ints(F, ai).mul(PF::from_ints(F, bi), MulAlgo::FFT)) ==
-                      big(PG::from_ints(G, ai).mul(PG::from_ints(G, bi), MulAlgo::FFT)),
-                  ("mul con FFT" + tag).c_str());
-    }
-    if (Fp(p).fft_capacity() >= 8) CHECK_MSG(construidas > 0, ("algún producto en frío construye las tablas" + tag).c_str());
-    // 5c. Rutas «sin generador» en frío: divmod, gcd, gcd_ext no construyen
-    // tablas que Fp no construya.
-    for (auto [na, nb] : std::vector<std::pair<std::size_t, std::size_t>>{{300, 140}, {90, 60}, {40, 12}}) {
-        const auto ai = rand_ints(R, p, na), bi = rand_ints(R, p, nb);
-        set_seed(semilla + 20);
-        Fp G(p);
-        const PG a = PG::from_ints(G, ai), b = PG::from_ints(G, bi);
-        auto [q, r] = a.divmod(b);
-        const PG g = PG::gcd(a, b);
-        auto e = PG::gcd_ext(a, b);
-        const bool vacia_g = G.fft_cache_.empty();
-        const BigInt sig = rand_below(pot2(64));
-        set_seed(semilla + 20);
-        FpN<N> F(p);
-        const PF fa = PF::from_ints(F, ai), fb = PF::from_ints(F, bi);
-        auto [fq, fr] = fa.divmod(fb);
-        const PF fg = PF::gcd(fa, fb);
-        auto fe = PF::gcd_ext(fa, fb);
-        const bool vacia_f = F.fft_cache_.empty();
-        CHECK_MSG(big(fq) == big(q) && big(fr) == big(r) && big(fg) == big(g) && big(fe.g) == big(e.g) &&
-                      big(fe.x) == big(e.x) && big(fe.y) == big(e.y),
-                  ("divmod/gcd/gcd_ext en frío" + tag).c_str());
-        CHECK_MSG(vacia_g == vacia_f, ("fft_cache_ tras divmod/gcd en frío" + tag).c_str());
-        CHECK_MSG(rand_below(pot2(64)) == sig, ("consumo del generador en divmod/gcd en frío" + tag).c_str());
-    }
-}
 
 // pow_mod, factor e is_irreducible en frío: mismo valor, misma caché y mismo
 // generador que Fp con un cuerpo recién creado.
 template <std::size_t N>
 void test_frio(const BigInt& p, unsigned long semilla) {
     using PF = Poly<FpN<N>>;
-    const std::string tag = " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")";
+    const std::string tag = PerfilFpN<N>::etiqueta(p);
     Rng R{semilla};
     for (std::size_t n : {3u, 10u, 31u, 32u, 33u, 40u, 70u}) {
         const auto ai = rand_ints(R, p, n), mi = rand_ints(R, p, n + 1);
@@ -565,7 +350,7 @@ void test_frio(const BigInt& p, unsigned long semilla) {
 template <std::size_t N>
 void test_fft_corto_frio(const BigInt& p, unsigned long semilla) {
     using PF = Poly<FpN<N>>;
-    const std::string tag = " (N = " + std::to_string(N) + ", p = " + p.get_str() + ")";
+    const std::string tag = PerfilFpN<N>::etiqueta(p);
     for (std::size_t na : {1u, 2u}) {
         for (std::size_t nb : {1u, 2u}) {
             Rng R{semilla + na * 3 + nb};
@@ -638,11 +423,11 @@ void todo() {
     for (std::size_t i = 0; i < ps.size(); ++i) {
         // «grande» (grados 600-2600): el mayor primo del rango y uno con FFT.
         const bool grande = (N == 3) ? (i == 2 || i == 4 || i == 5) : (i == 3 || i == 6 || i == 7);
-        test_polinomios<N>(ps[i], 100 + s, grande);
+        test_polinomios<PerfilFpN<N>>(ps[i], 100 + s, grande ? Tamano::grande : Tamano::normal);
         ++s;
     }
     for (const BigInt& p : ps) {
-        test_fft<N>(p, 500 + s);
+        test_fft<PerfilFpN<N>>(p, 500 + s);
         test_frio<N>(p, 600 + s);
         test_fft_corto_frio<N>(p, 700 + s);
         ++s;
