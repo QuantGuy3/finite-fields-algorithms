@@ -14,6 +14,7 @@
 //
 //   g++ -std=c++23 -O3 -DALCP_HGCD_UMBRAL=4096 -Iinclude bench/calibra_hgcd_nivel.cpp -lgmpxx -lgmp -static -o build/calibra_hgcd_nivel.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -25,19 +26,10 @@
 #endif
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class Fn>
 double medir_us(Fn&& fn) {
-    int veces = 0;
-    const auto t0 = reloj::now();
-    double dt = 0;
-    do {
-        fn(veces % 4);
-        ++veces;
-        dt = std::chrono::duration<double, std::micro>(reloj::now() - t0).count();
-    } while (dt < 150000 || veces < 4);
-    return dt / veces;
+    return medida::por_llamada<std::micro>(fn, {.minimo = 150000, .ciclo = 4, .min_veces = 4});
 }
 
 // nmax: grado máximo que se mide con este cuerpo (los cuerpos lentos, menos).

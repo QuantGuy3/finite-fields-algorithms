@@ -13,6 +13,7 @@
 //   g++ -std=c++23 -O3 -Iinclude -Wa,-mbig-obj bench/calibra_reservas.cpp -lgmpxx -lgmp -static -o build/calibra_reservas.exe
 //   ALCP_THREADS=1 build/calibra_reservas.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -85,19 +86,9 @@ void operator delete[](void* p, std::size_t) noexcept { reservas::liberar(p); }
 
 // ---------------------------------------------------------------- medida
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class Fn>
-double mide(Fn&& f, double minimo = 0.03) {
-    std::size_t reps = 1;
-    while (true) {
-        const auto t0 = reloj::now();
-        for (std::size_t i = 0; i < reps; ++i) f();
-        const double s = std::chrono::duration<double>(reloj::now() - t0).count();
-        if (s >= minimo) return s * 1e9 / static_cast<double>(reps);
-        reps = s <= 0 ? reps * 16 : std::max<std::size_t>(reps * 2, static_cast<std::size_t>(reps * minimo * 1.2 / s));
-    }
-}
+double mide(Fn&& f, double minimo = 0.03) { return medida::con_repeticiones(f, minimo); }
 // Mínimo de 5 tandas alternando malloc y listas libres; y reservas por llamada.
 template <class Fn>
 void compara(const std::string& nombre, Fn&& f) {

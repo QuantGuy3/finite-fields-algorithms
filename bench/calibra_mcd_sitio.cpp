@@ -16,6 +16,7 @@
 //
 //   g++ -std=c++23 -O3 -Iinclude bench/calibra_mcd_sitio.cpp -lgmpxx -lgmp -static -o build/calibra_mcd_sitio.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -23,7 +24,6 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class F>
 Poly<F> mcd_antes(Poly<F> a, Poly<F> b) {
@@ -94,19 +94,7 @@ Poly<F> mcd_sitio(const Poly<F>& a, const Poly<F>& b, bool sin_inv) {
 
 template <class Fn>
 double mide_ns(Fn fn, int n) {
-    double mejor = 1e300;
-    for (int tanda = 0; tanda < 4; ++tanda) {
-        int veces = 0;
-        const auto t0 = reloj::now();
-        double dt = 0;
-        do {
-            fn(veces & 7);
-            ++veces;
-            dt = std::chrono::duration<double, std::nano>(reloj::now() - t0).count();
-        } while (dt < (n <= 64 ? 2.0e7 : 6.0e7) || veces < 3);
-        mejor = std::min(mejor, dt / veces);
-    }
-    return mejor;
+    return medida::por_llamada<std::nano>(fn, {.tandas = 4, .minimo = n <= 64 ? 2.0e7 : 6.0e7, .ciclo = 8, .min_veces = 3});
 }
 
 template <class F>

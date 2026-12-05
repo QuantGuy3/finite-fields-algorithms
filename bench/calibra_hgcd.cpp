@@ -14,6 +14,7 @@
 //
 //   g++ -std=c++23 -O3 -DALCP_HGCD_UMBRAL=128 -Iinclude bench/calibra_hgcd.cpp -lgmpxx -lgmp -static -o build/calibra_hgcd.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,23 +22,10 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class Fn>
 double medir_us(Fn&& fn) {
-    double mejor = 1e300;
-    for (int tanda = 0; tanda < 3; ++tanda) {
-        int veces = 0;
-        auto t0 = reloj::now();
-        double dt = 0;
-        do {
-            fn(veces % 8);
-            ++veces;
-            dt = std::chrono::duration<double, std::micro>(reloj::now() - t0).count();
-        } while (dt < 30000);
-        mejor = std::min(mejor, dt / veces);
-    }
-    return mejor;
+    return medida::por_llamada<std::micro>(fn, {.tandas = 3, .minimo = 30000, .ciclo = 8});
 }
 
 template <class Field>

@@ -18,6 +18,7 @@
 // Con -DALCP_FQ_ELEM_BYTES=n en la segunda compilación se mide otra capacidad
 // en línea (32, 64, 128...).
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -153,17 +154,7 @@ void REGISTRAR(std::vector<Caso>& out) {
 void registrar_vector(std::vector<Caso>& out);
 
 namespace {
-using reloj = std::chrono::steady_clock;
-double mide(const std::function<void()>& f, double minimo = 0.03) {
-    std::size_t reps = 1;
-    while (true) {
-        const auto t0 = reloj::now();
-        for (std::size_t i = 0; i < reps; ++i) f();
-        const double s = std::chrono::duration<double>(reloj::now() - t0).count();
-        if (s >= minimo) return s * 1e9 / static_cast<double>(reps);
-        reps = s <= 0 ? reps * 16 : std::max<std::size_t>(reps * 2, static_cast<std::size_t>(static_cast<double>(reps) * minimo * 1.2 / s));
-    }
-}
+double mide(const std::function<void()>& f, double minimo = 0.03) { return medida::con_repeticiones(f, minimo); }
 }  // namespace
 
 // Con un argumento, solo los casos cuyo nombre lo contiene.

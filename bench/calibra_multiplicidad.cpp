@@ -12,6 +12,7 @@
 //
 //   g++ -std=c++23 -O3 -Iinclude -Wa,-mbig-obj bench/calibra_multiplicidad.cpp -lgmpxx -lgmp -static -o build/calibra_multiplicidad.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -19,7 +20,6 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class F>
 auto factor_anterior(const Poly<F>& f) {
@@ -41,15 +41,7 @@ auto factor_anterior(const Poly<F>& f) {
 
 template <class Fn>
 double medir_us(Fn&& fn) {
-    int veces = 0;
-    const auto t0 = reloj::now();
-    double dt = 0;
-    do {
-        fn(veces % 8);
-        ++veces;
-        dt = std::chrono::duration<double, std::micro>(reloj::now() - t0).count();
-    } while (dt < 30000 || veces < 8);
-    return dt / veces;
+    return medida::por_llamada<std::micro>(fn, {.minimo = 30000, .ciclo = 8, .min_veces = 8});
 }
 
 // forma: pares (grado, multiplicidad) de factores mónicos aleatorios.

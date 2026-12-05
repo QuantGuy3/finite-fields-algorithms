@@ -15,6 +15,7 @@
 //
 //   g++ -std=c++23 -O3 -Iinclude -Wa,-mbig-obj bench/calibra_fpn.cpp -lgmpxx -lgmp -static -o build/calibra_fpn.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -23,22 +24,12 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 namespace {
 
 // Tiempo por llamada (ns): repite f hasta pasar de `minimo` segundos.
 template <class Fn>
-double mide(Fn&& f, double minimo = 0.02) {
-    std::size_t reps = 1;
-    while (true) {
-        const auto t0 = reloj::now();
-        for (std::size_t i = 0; i < reps; ++i) f();
-        const double s = std::chrono::duration<double>(reloj::now() - t0).count();
-        if (s >= minimo) return s * 1e9 / static_cast<double>(reps);
-        reps = s <= 0 ? reps * 16 : std::max<std::size_t>(reps * 2, static_cast<std::size_t>(reps * minimo * 1.2 / s));
-    }
-}
+double mide(Fn&& f, double minimo = 0.02) { return medida::con_repeticiones(f, minimo); }
 
 // Mínimo de `rondas` medidas alternadas de f (Fp) y g (FpN).
 template <class Fa, class Fb>

@@ -9,6 +9,7 @@
 //
 //   g++ -std=c++23 -O3 -Iinclude bench/calibra_kronecker.cpp -lgmpxx -lgmp -static -o build/calibra_kronecker.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,23 +17,10 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class Fn>
 double medir_us(Fn&& fn) {
-    double mejor = 1e300;
-    for (int tanda = 0; tanda < 5; ++tanda) {
-        int veces = 0;
-        auto t0 = reloj::now();
-        double dt = 0;
-        do {
-            fn(veces % 16);
-            ++veces;
-            dt = std::chrono::duration<double, std::micro>(reloj::now() - t0).count();
-        } while (dt < 20000);
-        mejor = std::min(mejor, dt / veces);
-    }
-    return mejor;
+    return medida::por_llamada<std::micro>(fn, {.tandas = 5, .minimo = 20000, .ciclo = 16});
 }
 
 template <class Field>

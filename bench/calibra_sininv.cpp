@@ -10,6 +10,7 @@
 //
 //   g++ -std=c++23 -O3 -Iinclude bench/calibra_sininv.cpp -lgmpxx -lgmp -static -o build/calibra_sininv.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -17,7 +18,6 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 using W = euclides::W;
 
 // El bucle de gcd_classic_w sobre palabras; devuelve el mcd mónico.
@@ -40,15 +40,7 @@ static std::vector<W> mcd(const Fp64& K, std::vector<W> A, std::vector<W> B, boo
 
 template <class Fn>
 double medir_ns(Fn&& fn) {
-    int veces = 0;
-    const auto t0 = reloj::now();
-    double dt = 0;
-    do {
-        fn(veces % 16);
-        ++veces;
-        dt = std::chrono::duration<double, std::nano>(reloj::now() - t0).count();
-    } while (dt < 2.0e7);
-    return dt / veces;
+    return medida::por_llamada<std::nano>(fn, {.minimo = 2.0e7, .ciclo = 16});
 }
 
 static void calibrar(const BigInt& pb, const char* nombre) {
