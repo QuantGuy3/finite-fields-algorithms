@@ -106,13 +106,17 @@ rama nueva para Fp64 con el camino de 32 bits y NTT disponible para los dos tama
 `divmod_with_inverse`. El `Composer` y el half-GCD conservan el mínimo de 64: no se han
 recalibrado.
 
+**Valores del i5.** Los que quedan en el código son los del Zen 3: ver
+[Recalibración en el Zen 3](#recalibración-en-el-zen-3-5-dic-2026).
+
 El 80 → 200 corrige además un despacho malo de v1.0.0: con p ≤ 2^16 primo NTT (F_12289,
 F_7681) y grado entre 81 y 384, el `Reducer` prefería la NTT escalar a la tabla de la
 fase 8, que es más rápida hasta grado 200 aproximadamente.
 
 ### 2. Umbral de hilos
 
-`kParWordMin` pasa de 2^13 a 2^16 y se añade `kParWord32Min` = 2^18 para el camino AVX2.
+`kParWordMin` pasa de 2^13 a 2^16 y se añade `kParWord32Min` = 2^18 para el camino AVX2
+(valores del i5; en el Zen 3 quedan en 2^15 y 2^17, ver la recalibración).
 `kParLimbMin`, `kParChunk` y el umbral del Karatsuba paralelo no se tocan. No se ha
 implementado el grupo de hilos persistente que menciona la propuesta 2.
 
@@ -171,6 +175,42 @@ F_998244353 el half-GCD forzado sigue perdiendo en `gcd` hasta grado 1536 (0,83-
 empata a 2048 (1,02x) y gana 1,62x a 4096; en `gcd_ext` gana desde 512 (1,6x; 2,2x a 1024).
 **`umbral_hgcd` no cambia** (1792 / 256).
 
+## Recalibración en el Zen 3 (5-dic-2026)
+
+Medido en el Zen 3 de referencia (Ryzen 7 7730U, 8 núcleos y 16 hilos), **en batería**, con el
+mínimo de tres pasadas alternadas de cada variante. Valen los cocientes. Resultados en
+[calibra_hilos_zen3.txt](../../bench/results/fase16/calibra_hilos_zen3.txt) y
+[calibra_newton32_zen3.txt](../../bench/results/fase16/calibra_newton32_zen3.txt).
+
+**Hilos** (un hilo / con hilos; > 1, ganan los hilos):
+
+| Tamaño | radix 4 | AVX2 |
+|---|---|---|
+| 2^14 | 1,01x | 0,46x |
+| 2^15 | 1,17x | 0,73x |
+| 2^16 | 1,37x | 0,92x |
+| 2^17 | 1,29x | 1,13x |
+| 2^18-2^19 | 1,37x | 1,22-1,27x |
+
+Quedan `kParWordMin` = 2^15 y `kParWord32Min` = 2^17. En el i5 eso pierde un 3-8 % en esos
+dos tamaños.
+
+**Newton** (escolar / Newton por la NTT; > 1, gana Newton). Los cinco umbrales tienen nombre en
+`medio::UmbralesNewton32`; `prefer_newton` y `tests/test_fase16_ntt32.cpp` leen las mismas
+constantes, y el test prueba u − 1, u y u + 1 de cada una.
+
+| Uso | i5 | Zen 3 | Cruce medido en el Zen 3 |
+|---|---|---|---|
+| Amortizada, la escolar no acumula en 64 bits | 20 | **20** | F_998244353: 1,06x a 20 |
+| Amortizada, la escolar acumula | 40 | **48** | F_469762049 y F_65537: 0,93x a 40, 1,15x a 48 |
+| Amortizada, con tabla del `Reducer` | 200 | **224** | F_12289 y F_7681: 0,84x a 192, 1,05x a 224 |
+| Aislada, la escolar no acumula | 72 | **88** | F_998244353: 0,97x a 80, 1,33x a 96 |
+| Aislada, la escolar acumula | 124 | **192** | F_65537, F_12289 y F_7681: 0,75x a 160, 1,01x a 192 |
+
+Con los valores del Zen 3, el i5 pierde como mucho un 10 % entre los umbrales de cada máquina.
+Los umbrales eligen el camino, no el resultado: test_fase16_ntt32 (58), test_fase8_reducer (219)
+y test_fase6_newton (30) pasan sin fallos.
+
 ## Método e incidencias
 
 - **Deriva dentro de una pasada.** La primera comparación alternaba ejecuciones completas
@@ -198,7 +238,7 @@ empata a 2048 (1,02x) y gana 1,62x a 4096; en `gcd_ext` gana desde 512 (1,6x; 2,
     1004535809, 65537, 12289, 2013265921 y 29·2^57 + 1), entradas aleatorias y con todos
     los coeficientes a p − 1;
   - `Reducer`, `divmod` e `inverse_series` frente a la escolar alrededor de cada umbral
-    nuevo (20, 40, 72, 124 y 200);
+    nuevo (los de `medio::UmbralesNewton32`, a los dos lados de cada uno);
   - `pow_mod` y `Composer` frente a referencias escolares; `gcd` y `gcd_ext` por half-GCD
     frente al clásico;
   - producto NTT frente a Kronecker en `kParWordMin`, `kParWord32Min` y la mitad de cada uno;
@@ -219,8 +259,10 @@ empata a 2048 (1,02x) y gana 1,62x a 4096; en `gcd_ext` gana desde 512 (1,6x; 2,
 ## Pendiente
 
 - La comparativa con FLINT y la cobertura C++.
-- Repetir en el Zen 3 la suite y las tres calibraciones. Los umbrales de hilos dependen del
-  número de núcleos y de lo que cueste crear un hilo en cada sistema.
+- La suite `run_bench.py` en el Zen 3 frente a `cf91b5b`.
+- Repetir enchufado la recalibración del Zen 3 (se hizo en batería) y la calibración del
+  half-GCD. Los umbrales de hilos dependen del número de núcleos y de lo que cueste crear un
+  hilo en cada sistema.
 - Recalibrar el tamaño mínimo del `Composer` y del half-GCD (siguen en 64) con el camino AVX2.
 - Llevar el radix 4 (`dif_r4`/`dit_r4`, 2^30 ≤ p < 2^62) a las transformadas fijas, que
   para esos primos siguen en radix 2.
