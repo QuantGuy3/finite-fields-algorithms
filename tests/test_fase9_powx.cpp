@@ -18,6 +18,7 @@
 //      extensiones.
 #include "alcp/alcp.hpp"
 #include "apoyo.hpp"
+#include "apoyo_potencias.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -55,7 +56,7 @@ Poly<F> modulo(const F& K, int n, int tipo) {
 // aún es un monomio), de 63-64 (primer producto de 64 coeficientes, el que
 // pide la raíz de la FFT en frío) y de q.
 template <class F>
-std::vector<BigInt> exponentes(const F& K, int n, bool largos) {
+std::vector<BigInt> exponentes(const F& K, int n, Exponentes exps) {
     const BigInt q = K.cardinality();
     std::vector<BigInt> v;
     for (long e : {0L, 1L, 2L, 3L, long(n) - 1, long(n), long(n) + 1, 2L * n, 31L, 32L, 33L, 61L, 62L,
@@ -63,7 +64,7 @@ std::vector<BigInt> exponentes(const F& K, int n, bool largos) {
         v.push_back(BigInt(e));
     v.push_back(q);
     v.push_back(q + 2);
-    if (largos) {
+    if (exps == Exponentes::largos) {
         v.push_back(q * q - 1);
         v.push_back((BigInt(1) << 90) - 1);
         v.push_back(BigInt(1) << 90);
@@ -91,7 +92,7 @@ void test_ingenuo(const F& K, const char* nombre) {
 
 // ------------------------------------------------ 2. misma salida (caché llena)
 template <class F>
-void test_caliente(const F& K, const std::vector<int>& grados, bool largos, const char* nombre) {
+void test_caliente(const F& K, const std::vector<int>& grados, Exponentes exps, const char* nombre) {
     using P = Poly<F>;
     if (fft::fft_exponent(K, 64) >= 0) (void)fft::tables(K, 6);  // saca la raíz: caché llena
     unsigned semilla = 7000;
@@ -100,7 +101,7 @@ void test_caliente(const F& K, const std::vector<int>& grados, bool largos, cons
             const P m = modulo(K, n, tipo);
             const P x = P::variable(K);
             const typename P::Reducer red(m);
-            for (const BigInt& k : exponentes(K, n, largos)) {
+            for (const BigInt& k : exponentes(K, n, exps)) {
                 set_seed(++semilla);
                 const P r1 = P::pow_mod(x, k, m);
                 const BigInt t1 = rand_below(BigInt(1000000007));
@@ -119,7 +120,7 @@ void test_caliente(const F& K, const std::vector<int>& grados, bool largos, cons
 
 // ------------------------------------------------ 3. generador en frío
 template <class F, class Crea>
-void test_frio(Crea crea, const std::vector<int>& grados, bool largos, const char* nombre) {
+void test_frio(Crea crea, const std::vector<int>& grados, Exponentes exps, const char* nombre) {
     using P = Poly<F>;
     unsigned semilla = 100;
     std::vector<BigInt> ks;
@@ -128,7 +129,7 @@ void test_frio(Crea crea, const std::vector<int>& grados, bool largos, const cha
             {
                 set_seed(1);
                 const F K0 = crea();
-                ks = exponentes(K0, n, largos);
+                ks = exponentes(K0, n, exps);
             }
             for (const BigInt& k : ks) {
                 set_seed(++semilla);
@@ -155,8 +156,7 @@ void test_frio(Crea crea, const std::vector<int>& grados, bool largos, const cha
 }  // namespace
 
 int main() {
-    const BigInt m61 = (BigInt(1) << 61) - 1, m127 = (BigInt(1) << 127) - 1;
-    const BigInt gold = (BigInt(1) << 64) - (BigInt(1) << 32) + 1;  // 2^64 - 2^32 + 1
+    const BigInt m127 = (BigInt(1) << 127) - 1;
     const std::vector<int> finos{2, 3, 16, 31, 32, 33, 34, 48, 63, 64, 65, 66, 100};
     const std::vector<int> pocos{2, 5, 32, 33, 40, 65};
 
@@ -179,54 +179,21 @@ int main() {
     }
 
     // 2. Misma salida con la caché FFT llena.
-    {
-        const Fp64 w2(2), w7(7), w101(101), w193(193), w257(257), w65537(65537), wntt(998244353), w61(m61);
-        test_caliente(w2, finos, true, "caliente F_2");
-        test_caliente(w7, finos, true, "caliente F_7");
-        test_caliente(w101, finos, true, "caliente F_101");
-        test_caliente(w193, finos, true, "caliente F_193");
-        test_caliente(w257, finos, true, "caliente F_257");
-        test_caliente(w65537, finos, true, "caliente F_65537");
-        test_caliente(wntt, finos, true, "caliente F_998244353");
-        test_caliente(w61, finos, true, "caliente F_(2^61-1)");
-        const Fp g101(BigInt(101)), gntt(BigInt(998244353)), g127(m127);
-        test_caliente(g101, pocos, false, "caliente F_101 (Fp GMP)");
-        test_caliente(gntt, pocos, false, "caliente F_998244353 (Fp GMP)");
-        test_caliente(g127, pocos, false, "caliente F_(2^127-1) (Fp GMP)");
-        const FpN2 n127(m127), ngold(gold);
-        test_caliente(n127, pocos, false, "caliente F_(2^127-1) (FpN2)");
-        test_caliente(ngold, pocos, false, "caliente F_(2^64-2^32+1) (FpN2)");
-        const Fq64 w9(Fp64(BigInt(3)), std::vector<BigInt>{1, 0, 1});
-        test_caliente(w9, pocos, false, "caliente F_9");
-        const Fq64 w961(BigInt(31), 2);
-        test_caliente(w961, pocos, false, "caliente F_961");
-        const FqTab t256(BigInt(256)), t2187(BigInt(3), 7);
-        test_caliente(t256, pocos, false, "caliente F_256 (FqTab)");
-        test_caliente(t2187, pocos, false, "caliente F_(3^7) (FqTab)");
-        const FqSwar s330(BigInt(3), 30);
-        test_caliente(s330, {2, 5, 33}, false, "caliente F_(3^30) (FqSwar)");
-    }
+    cuerpos_calientes([](const auto& K, const std::vector<int>& grados, Exponentes exps,
+                         const char* n) { test_caliente(K, grados, exps, n); },
+                      {.primos = {2, 7, 101, 193, 257, 65537, 998244353},
+                       .finos = finos,
+                       .pocos = pocos,
+                       .grados_swar = {2, 5, 33}});
 
     // 3. Generador aleatorio en frío.
-    for (unsigned long p : {2ul, 3ul, 7ul, 97ul, 101ul, 113ul, 193ul, 257ul, 449ul, 577ul, 641ul, 7681ul, 12289ul,
-                            65537ul, 998244353ul}) {
-        const std::string nombre = "frío F_" + std::to_string(p) + " (Fp64)";
-        test_frio<Fp64>([p] { return Fp64(p); }, finos, true, nombre.c_str());
-    }
-    test_frio<Fp64>([m61] { return Fp64(m61); }, finos, true, "frío F_(2^61-1) (Fp64)");
-    for (unsigned long p : {101ul, 193ul, 257ul, 641ul, 998244353ul}) {
-        const std::string nombre = "frío F_" + std::to_string(p) + " (Fp GMP)";
-        test_frio<Fp>([p] { return Fp(BigInt(p)); }, pocos, false, nombre.c_str());
-    }
-    test_frio<Fp>([gold] { return Fp(gold); }, pocos, false, "frío F_(2^64-2^32+1) (Fp GMP)");
-    test_frio<Fp>([m127] { return Fp(m127); }, pocos, false, "frío F_(2^127-1) (Fp GMP)");
-    test_frio<FpN2>([gold] { return FpN2(gold); }, pocos, false, "frío F_(2^64-2^32+1) (FpN2)");
-    test_frio<FpN2>([m127] { return FpN2(m127); }, pocos, false, "frío F_(2^127-1) (FpN2)");
-    test_frio<Fq64>([] { return Fq64(Fp64(BigInt(3)), std::vector<BigInt>{1, 0, 1}); }, pocos, false, "frío F_9");
-    test_frio<Fq64>([] { return Fq64(BigInt(31), 2); }, pocos, false, "frío F_961");
-    test_frio<Fq64>([] { return Fq64(BigInt(193), 2); }, pocos, false, "frío F_(193^2)");
-    test_frio<FqTab>([] { return FqTab(BigInt(256)); }, pocos, false, "frío F_256 (FqTab)");
-    test_frio<FqTab>([] { return FqTab(BigInt(31), 2); }, pocos, false, "frío F_961 (FqTab)");
+    cuerpos_frios([](auto crea, const std::vector<int>& grados, Exponentes exps,
+                     const char* n) { test_frio<decltype(crea())>(crea, grados, exps, n); },
+                  {.primos64 = {2, 3, 7, 97, 101, 113, 193, 257, 449, 577, 641, 7681, 12289, 65537, 998244353},
+                   .grados64 = finos,
+                   .exponentes64 = Exponentes::largos,
+                   .primos_gmp = {101, 193, 257, 641, 998244353},
+                   .pocos = pocos});
 
     return check::summary("test_fase9_powx");
 }
