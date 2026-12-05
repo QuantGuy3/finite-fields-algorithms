@@ -15,6 +15,7 @@
 //      inv_fermat), polinomios, factorización con la misma semilla y generador.
 //   4. FqSwar y FqTab, que usan los elementos de Fq64.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -27,30 +28,9 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
-
-// Generador propio (independiente del de la librería).
-struct Rng {
-    std::uint64_t s;
-    std::uint64_t next() {
-        std::uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    std::size_t hasta(std::size_t n) { return static_cast<std::size_t>(next() % n); }
-    BigInt below(const BigInt& n) {
-        BigInt r = 0;
-        for (std::size_t i = 0; i < bit_length(n) + 64; i += 64) {
-            const std::uint64_t x = next();
-            BigInt w;
-            mpz_import(w.get_mpz_t(), 1, -1, 8, 0, 0, &x);
-            r = (r << 64) + w;
-        }
-        return r % n;
-    }
-};
 
 // ---------------------------------------------------------------- 2. representación
 static_assert(Fq64::kElemEnLinea && FqN2::kElemEnLinea && FqN3::kElemEnLinea && FqN4::kElemEnLinea && FqSwar::kElemEnLinea);
@@ -61,23 +41,6 @@ static_assert(Fq64::Elem::kEnLinea == 8 && FqN2::Elem::kEnLinea == 4 && FqN3::El
 #endif
 static_assert(fft::elem_medio<Fq64::Elem> && !fft::elem_medio<FqN2::Elem> && !fft::elem_medio<std::uint64_t>);
 
-template <class K>
-std::vector<BigInt> big(const Poly<K>& p) {
-    std::vector<BigInt> r;
-    for (const auto& c : p.coeffs()) r.push_back(p.field().to_index(c));
-    return r;
-}
-template <class K>
-std::vector<typename K::Elem> conv(const K& F, const std::vector<BigInt>& v) {
-    std::vector<typename K::Elem> e;
-    for (const auto& x : v) e.push_back(F.from_index(x));
-    return e;
-}
-std::vector<BigInt> rand_ints(Rng& R, const BigInt& n, std::size_t len) {
-    std::vector<BigInt> v;
-    for (std::size_t i = 0; i < len; ++i) v.push_back(R.below(n));
-    return v;
-}
 template <class K>
 bool menor_elem(const K& F, const typename K::Elem& a, const typename K::Elem& b) {
     if constexpr (requires { F.menor(a, b); }) return F.menor(a, b);

@@ -16,6 +16,7 @@
 //   6. Generador aleatorio: la división de Newton no calcula la raíz de la
 //      FFT ni consume números aleatorios (la secuencia es la del original).
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -24,19 +25,9 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
-
-template <class Ex, class Fn>
-bool throws_exactly(Fn&& f) {
-    try {
-        f();
-    } catch (const std::exception& e) {
-        return typeid(e) == typeid(Ex);
-    }
-    return false;
-}
-#define CHECK_THROWS(Ex, expr) CHECK_MSG(throws_exactly<Ex>([&] { (void)(expr); }), "lanza " #Ex ": " #expr)
 
 // ---------------------------------------------------------------- 1. series
 template <class Field>

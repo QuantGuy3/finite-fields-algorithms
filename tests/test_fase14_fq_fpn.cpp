@@ -23,6 +23,7 @@
 //   4. Generador en frío: con un cuerpo recién creado, los productos de la
 //      regla Auto piden la raíz de la FFT cuando la pide Fq.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdint>
@@ -31,54 +32,14 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
-
-template <class K>
-std::vector<BigInt> big(const Poly<K>& p) {
-    std::vector<BigInt> r;
-    for (const auto& c : p.coeffs()) r.push_back(p.field().to_index(c));
-    return r;
-}
 
 template <class K>
 bool menor_elem(const K& F, const typename K::Elem& a, const typename K::Elem& b) {
     if constexpr (requires { F.menor(a, b); }) return F.menor(a, b);
     else return a < b;
-}
-
-// Generador propio (independiente del de la librería).
-struct Rng {
-    std::uint64_t s;
-    std::uint64_t next() {
-        std::uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    BigInt below(const BigInt& n) {
-        BigInt r = 0;
-        for (std::size_t i = 0; i < bit_length(n) + 64; i += 64) {
-            const std::uint64_t x = next();
-            BigInt w;
-            mpz_import(w.get_mpz_t(), 1, -1, 8, 0, 0, &x);
-            r = (r << 64) + w;
-        }
-        return r % n;
-    }
-};
-
-std::vector<BigInt> rand_ints(Rng& R, const BigInt& n, std::size_t len) {
-    std::vector<BigInt> v;
-    for (std::size_t i = 0; i < len; ++i) v.push_back(R.below(n));
-    return v;
-}
-
-template <class K>
-std::vector<typename K::Elem> conv(const K& F, const std::vector<BigInt>& v) {
-    std::vector<typename K::Elem> e;
-    for (const auto& x : v) e.push_back(F.from_index(x));
-    return e;
 }
 
 template <class BaseN>

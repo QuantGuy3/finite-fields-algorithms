@@ -6,6 +6,7 @@
 // resize, assign, swap, comparación y orden; y una secuencia larga de
 // operaciones al azar comparando con el modelo tras cada una.
 #include "alcp/vec_corto.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -17,21 +18,11 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
 
 // Generador propio (independiente del de la librería).
-struct Rng {
-    std::uint64_t s;
-    std::uint64_t next() {
-        std::uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    std::size_t hasta(std::size_t n) { return static_cast<std::size_t>(next() % n); }
-};
-
 // ---------------------------------------------------------------- 1. VecCorto
 // Elemento de tres palabras (como los de FpN<3>): sin operator<.
 struct Tres {

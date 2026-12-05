@@ -27,6 +27,7 @@
 //   6. Validación: p no primo (mismo mensaje que Fp), p = 2, p >= 2^128,
 //      invertir 0, 0^k con k < 0, fits().
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdint>
@@ -37,58 +38,14 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
 
+using Rng = RngRecortado;  // below() recorta los bits sobrantes de la palabra alta
+
 using PG = Poly<Fp>;
 using PF = Poly<FpN2>;
-
-template <class Ex, class Fn>
-bool throws_exactly(Fn&& f, std::string* msg = nullptr) {
-    try {
-        f();
-    } catch (const std::exception& e) {
-        if (msg) *msg = e.what();
-        return typeid(e) == typeid(Ex);
-    }
-    return false;
-}
-#define CHECK_THROWS(Ex, expr) CHECK_MSG(throws_exactly<Ex>([&] { (void)(expr); }), "lanza " #Ex ": " #expr)
-
-std::vector<BigInt> big(const PG& p) { return p.coeffs(); }
-std::vector<BigInt> big(const PF& p) {
-    std::vector<BigInt> r;
-    for (const auto& c : p.coeffs()) r.push_back(p.field().to_bigint(c));
-    return r;
-}
-
-// Generador propio (independiente del de la librería).
-struct Rng {
-    std::uint64_t s;
-    std::uint64_t next() {
-        std::uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    BigInt bits(unsigned n) {  // entero aleatorio de n bits como mucho
-        BigInt r = 0;
-        for (unsigned i = 0; i < n; i += 64) {
-            const std::uint64_t x = next();
-            BigInt w;
-            mpz_import(w.get_mpz_t(), 1, -1, 8, 0, 0, &x);
-            r = (r << 64) + w;
-        }
-        return r >> ((n + 63) / 64 * 64 - n);
-    }
-    BigInt below(const BigInt& n) { return bits(static_cast<unsigned>(bit_length(n)) + 64) % n; }
-};
-
-std::vector<BigInt> rand_ints(Rng& R, const BigInt& n, std::size_t len) {
-    std::vector<BigInt> v;
-    for (std::size_t i = 0; i < len; ++i) v.push_back(R.below(n));
-    return v;
-}
 
 BigInt pot2(unsigned k) { return BigInt(1) << k; }
 
