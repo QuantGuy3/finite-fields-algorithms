@@ -26,6 +26,7 @@
 
 #include <concepts>
 #include <string>
+#include <type_traits>
 
 namespace alcp {
 
@@ -133,11 +134,18 @@ bool fields_match(const Field& a, const Field& b) {
 
 // a^k para cualquier entero k, como lo hacen todos los cuerpos: con k < 0 se
 // invierte a primero (K.inv(0) lanza alcp::division_by_zero) y se eleva a -k.
-// pot(b, e) es la potencia de exponente e >= 0 propia de cada cuerpo.
+// pot es la potencia de exponente e >= 0 propia del cuerpo: un invocable
+// pot(b, e) con e BigInt, o un miembro de F que recibe (b, mpz_srcptr e).
 template <class F, class Pot>
 typename F::Elem pow_entero(const F& K, const typename F::Elem& a, const BigInt& k, Pot&& pot) {
-    if (sgn(k) < 0) return pot(K.inv(a), BigInt(-k));
-    return pot(a, k);
+    const auto elevar = [&](const typename F::Elem& b, const BigInt& e) -> typename F::Elem {
+        if constexpr (std::is_member_function_pointer_v<std::remove_cvref_t<Pot>>)
+            return (K.*pot)(b, e.get_mpz_t());
+        else
+            return pot(b, e);
+    };
+    if (sgn(k) < 0) return elevar(K.inv(a), BigInt(-k));
+    return elevar(a, k);
 }
 
 // b^e (e >= 0) por cuadrados sucesivos, de derecha a izquierda, con K.mul.
@@ -151,6 +159,12 @@ typename F::Elem pow_binaria(const F& K, typename F::Elem b, BigInt e) {
         if (e > 0) b = K.mul(b, b);
     }
     return r;
+}
+
+// a^k para cualquier entero k en los cuerpos sin potencia propia: pow_binaria.
+template <class F>
+typename F::Elem pow_entero(const F& K, const typename F::Elem& a, const BigInt& k) {
+    return pow_entero(K, a, k, [&K](const typename F::Elem& b, const BigInt& e) { return pow_binaria(K, b, e); });
 }
 
 // Mayor k con 2^k | (q - 1): la mayor transformada de potencia de 2 que

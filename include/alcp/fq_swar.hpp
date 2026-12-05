@@ -97,8 +97,7 @@ public:
     Elem div(const Elem& a, const Elem& b) const { return mul(a, inv(b)); }
     // El mismo algoritmo binario de FqT::pow con el producto rápido.
     Elem pow(const Elem& a, const BigInt& k) const {
-        return detail::pow_entero(*this, a, k,
-                                  [this](const Elem& b, const BigInt& e) { return detail::pow_binaria(*this, b, e); });
+        return detail::pow_entero(*this, a, k);
     }
     Elem pth_root(const Elem& a) const { return pow(a, cardinality() / characteristic()); }
 

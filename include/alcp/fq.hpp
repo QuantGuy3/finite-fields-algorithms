@@ -243,8 +243,7 @@ public:
     }
 
     Elem pow(const Elem& a, const BigInt& k) const {
-        return detail::pow_entero(*this, a, k,
-                                  [this](const Elem& b, const BigInt& e) { return detail::pow_binaria(*this, b, e); });
+        return detail::pow_entero(*this, a, k);
     }
     // Invertir 0 (también pow(0, k) con k < 0) lanza alcp::division_by_zero.
     // Fase 4: algoritmo de Euclides extendido en F_p[t] sobre (g, a).  Como g
