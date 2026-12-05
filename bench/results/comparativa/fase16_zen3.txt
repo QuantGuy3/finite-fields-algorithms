@@ -1,0 +1,20 @@
+Zen 3 (Ryzen 7 7730U), enchufado, 5-dic-2026, rama refactor/limpieza (1422aad).
+bench/compare_libs.py --libs alcp_native,flint (python-flint 0.9.0), dos pasadas; mínimo de las dos.
+Cociente FLINT / alcp (> 1: alcp más rápido). Los 16 escenarios dan el mismo hash en las dos librerías.
+fp30.mul.d100            alcp        1.5 us  flint        3.6 us    2.40x
+fp30.mul.d1000           alcp        9.8 us  flint       69.1 us    7.05x
+fp30.mul.d10000          alcp      174.3 us  flint     1680.0 us    9.64x
+fp30.divmod.d4000        alcp       75.1 us  flint      679.4 us    9.05x
+fp30.gcd.d1000           alcp      260.9 us  flint      579.1 us    2.22x
+fp30.irred.d400          alcp    35770.0 us  flint   219960.0 us    6.15x
+fp30.factor.d300         alcp     5380.0 us  flint    23420.0 us    4.35x
+fp101.factor.d40         alcp       60.4 us  flint       70.9 us    1.17x
+fp101.factor.d100        alcp      315.9 us  flint      449.0 us    1.42x
+fp101.irred.d200         alcp     3420.0 us  flint     7610.0 us    2.23x
+fp127.mul.d500           alcp      255.0 us  flint      324.9 us    1.27x
+fp127.factor.d20         alcp      605.6 us  flint     2600.0 us    4.29x
+f2e8.mul.d1000           alcp      261.3 us  flint      762.4 us    2.92x
+f2e8.factor.d30          alcp      111.3 us  flint     8410.0 us   75.56x
+f3e30.mul.d200           alcp      291.6 us  flint      520.2 us    1.78x
+f3e30.factor.d5          alcp      556.9 us  flint     2080.0 us    3.73x
+media geométrica (16): 3.88x; min 1.17x; max 75.56x

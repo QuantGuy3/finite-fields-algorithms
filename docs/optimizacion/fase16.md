@@ -211,6 +211,37 @@ Con los valores del Zen 3, el i5 pierde como mucho un 10 % entre los umbrales de
 Los umbrales eligen el camino, no el resultado: test_fase16_ntt32 (58), test_fase8_reducer (219)
 y test_fase6_newton (30) pasan sin fallos.
 
+## Comparativa con FLINT (5-dic-2026)
+
+En el Zen 3, **enchufado**, con todo lo de la rama `refactor/limpieza` (fases 9 a 16):
+`bench/compare_libs.py --libs alcp_native,flint` (python-flint 0.9.0), dos pasadas que
+coinciden en un ±2 %, y el mínimo de las dos. Los 16 escenarios dan el mismo hash del
+resultado en las dos librerías. Datos en
+[fase16_zen3.txt](../../bench/results/comparativa/fase16_zen3.txt).
+
+| Escenario | alcp | FLINT | FLINT / alcp | Fase 9 |
+|---|---|---|---|---|
+| `fp30.mul.d100` | 1,5 µs | 3,6 µs | 2,40x | |
+| `fp30.mul.d1000` | 9,8 µs | 69,1 µs | 7,05x | |
+| `fp30.mul.d10000` | 174 µs | 1680 µs | **9,64x** | |
+| `fp30.divmod.d4000` | 75 µs | 679 µs | **9,05x** | |
+| `fp30.gcd.d1000` | 261 µs | 579 µs | 2,22x | 2,33x |
+| `fp30.irred.d400` | 35,8 ms | 220 ms | **6,15x** | 3,63x |
+| `fp30.factor.d300` | 5,38 ms | 23,4 ms | **4,35x** | 1,11x |
+| `fp101.factor.d40` | 60,4 µs | 70,9 µs | 1,17x | 1,00x |
+| `fp101.factor.d100` | 316 µs | 449 µs | 1,42x | 1,42x |
+| `fp101.irred.d200` | 3,42 ms | 7,61 ms | 2,23x | |
+| `fp127.mul.d500` | 255 µs | 325 µs | 1,27x | |
+| `fp127.factor.d20` | 606 µs | 2,60 ms | 4,29x | 3,35x |
+| `f2e8.mul.d1000` | 261 µs | 762 µs | 2,92x | |
+| `f2e8.factor.d30` | 111 µs | 8,41 ms | **75,6x** | 54x |
+| `f3e30.mul.d200` | 292 µs | 520 µs | 1,78x | 1,84x |
+| `f3e30.factor.d5` | 557 µs | 2,08 ms | 3,73x | 2,57x |
+
+**Media geométrica: 3,88x** (mínimo 1,17x, máximo 75,6x). alcp es más rápido en los 16
+escenarios. La columna «Fase 9» viene de `fase9.md` (otra sesión de medida, otro estado de la
+máquina): sirve como orientación, no como comparación exacta.
+
 ## Método e incidencias
 
 - **Deriva dentro de una pasada.** La primera comparación alternaba ejecuciones completas
@@ -258,7 +289,7 @@ y test_fase6_newton (30) pasan sin fallos.
 
 ## Pendiente
 
-- La comparativa con FLINT y la cobertura C++.
+- La cobertura C++ (en curso el 5-dic-2026).
 - La suite `run_bench.py` en el Zen 3 frente a `cf91b5b`.
 - Repetir enchufado la recalibración del Zen 3 (se hizo en batería) y la calibración del
   half-GCD. Los umbrales de hilos dependen del número de núcleos y de lo que cueste crear un
