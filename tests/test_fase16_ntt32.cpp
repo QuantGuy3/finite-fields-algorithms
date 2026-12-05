@@ -36,8 +36,8 @@ namespace {
 const char* const kPrimos[] = {"998244353",  "469762049",  "1004535809",         "65537",
                                "12289",      "2013265921", "4179340454199820289"};
 
-P pol(const Fp64& K, std::size_t n, bool maximo) {
-    V v = vector_fp64(K, n, maximo);
+P pol(const Fp64& K, std::size_t n, Relleno modo) {
+    V v = vector_fp64(K, n, modo);
     if (v.back() == 0) v.back() = 1;
     return P(K, std::move(v));
 }
@@ -60,9 +60,9 @@ void test_primitivas() {
             const auto& t = *tp;
             // 32 bits exactamente cuando lo dice el predicado por primo y N >= 16.
             camino = camino && medio::carriles32(t) == (medio::carriles32(p) && N >= 16);
-            for (int maximo = 0; maximo < 2; ++maximo) {
+            for (Relleno modo : kRellenos) {
                 const std::size_t la = N / 2, lb = N - la + 1;  // la + lb - 1 = N: sin envoltura
-                const V a = vector_fp64(K, la, maximo), b = vector_fp64(K, lb, maximo), c = vector_fp64(K, la, maximo), d = vector_fp64(K, lb, maximo);
+                const V a = vector_fp64(K, la, modo), b = vector_fp64(K, lb, modo), c = vector_fp64(K, la, modo), d = vector_fp64(K, lb, modo);
                 const P ab = P(K, a).mul_school(P(K, b));
                 // directa · directa -> inversa
                 medio::Esp A = medio::directa(t, relleno(a, N));
@@ -109,15 +109,15 @@ void test_division() {
         bool ok_red = true, ok_div = true, ok_inv = true;
         for (std::size_t n : grados_division()) {
             if (fft::fft_exponent(K, 2 * n) < 0) continue;
-            for (int maximo = 0; maximo < 2; ++maximo) {
-                V mc = vector_fp64(K, n + 1, maximo);
+            for (Relleno modo : kRellenos) {
+                V mc = vector_fp64(K, n + 1, modo);
                 mc.back() = 1;  // mónico
                 const P m(K, std::move(mc));
                 const P::Reducer red(m);
                 // Dividendos: el de pow_mod (grado 2n - 2), desequilibrados y uno ya reducido.
                 for (std::size_t da : {2 * n - 2, 2 * n - 1, n + 5, n + 30, n, n - 1}) {
                     for (int rep = 0; rep < 3; ++rep) {  // varias veces: la tabla del Reducer se construye a la tercera
-                        const P a = pol(K, da + 1, maximo && rep == 0);
+                        const P a = pol(K, da + 1, rep == 0 ? modo : Relleno::aleatorio);
                         const auto ref = a.divmod_school(m);
                         ok_red = ok_red && red.reduce(a) == ref.second;
                         const auto dm = a.divmod(m);
@@ -125,7 +125,7 @@ void test_division() {
                     }
                 }
                 // Inverso de la serie: a·x ≡ 1 (mod x^n).
-                V a = vector_fp64(K, n, maximo);
+                V a = vector_fp64(K, n, modo);
                 if (a[0] == 0) a[0] = 1;
                 const V x = P::inverse_series(K, a, n);
                 V prod = P(K, a).mul_school(P(K, x)).coeffs();
@@ -158,10 +158,10 @@ void test_potencia_y_composicion() {
         bool ok_pow = true, ok_comp = true;
         for (std::size_t n : {std::size_t(24), std::size_t(50), std::size_t(70), std::size_t(130)}) {
             if (fft::fft_exponent(K, 2 * n) < 0) continue;
-            V mc = vector_fp64(K, n + 1, false);
+            V mc = vector_fp64(K, n + 1, Relleno::aleatorio);
             mc.back() = 1;
             const P m(K, std::move(mc));
-            const P a = pol(K, n, false), h = pol(K, n, true);
+            const P a = pol(K, n, Relleno::aleatorio), h = pol(K, n, Relleno::maximo);
             ok_pow = ok_pow && P::pow_mod(a, BigInt(1000003), m) == pow_ref(a, 1000003UL, m);
             const P::Reducer red(m);
             for (std::size_t k : {std::size_t(1), std::size_t(9), n}) {
@@ -180,9 +180,9 @@ void test_hgcd() {
         const Fp64 K{BigInt(ps)};
         bool ok = true;
         for (int grado : {700, 2100}) {
-            const P c = pol(K, 41, false);  // factor común de grado 40
-            const P a = pol(K, static_cast<std::size_t>(grado) + 1, false) * c;
-            const P b = pol(K, static_cast<std::size_t>(grado), false) * c;
+            const P c = pol(K, 41, Relleno::aleatorio);  // factor común de grado 40
+            const P a = pol(K, static_cast<std::size_t>(grado) + 1, Relleno::aleatorio) * c;
+            const P b = pol(K, static_cast<std::size_t>(grado), Relleno::aleatorio) * c;
             const P g = P::gcd(a, b);
             ok = ok && g == P::gcd_classic(a, b) && g.degree() >= 40;
             const auto e = P::gcd_ext(a, b);
@@ -203,7 +203,7 @@ void test_hilos() {
         const Fp64 K{BigInt(ps)};
         bool ok = true;
         for (std::size_t n : {umbral / 2, umbral}) {  // sin hilos y con hilos
-            const P a = pol(K, n / 2, false), b = pol(K, n - n / 2 + 1, true);  // L = n exacto
+            const P a = pol(K, n / 2, Relleno::aleatorio), b = pol(K, n - n / 2 + 1, Relleno::maximo);  // L = n exacto
             ok = ok && a.coeffs().size() + b.coeffs().size() - 1 == n;
             ok = ok && a.mul(b, MulAlgo::FFT) == a.mul(b, MulAlgo::Kronecker);
             ok = ok && a.mul(a, MulAlgo::FFT) == a.mul(a, MulAlgo::Kronecker);
@@ -217,12 +217,12 @@ void test_generador() {
     for (const char* ps : {"998244353", "12289", "4179340454199820289"}) {
         set_seed(909);
         const Fp64 R{BigInt(ps)};
-        const P m0 = pol(R, 131, false), a0 = pol(R, 259, false), b0 = pol(R, 2101, false), c0 = pol(R, 2100, false);
+        const P m0 = pol(R, 131, Relleno::aleatorio), a0 = pol(R, 259, Relleno::aleatorio), b0 = pol(R, 2101, Relleno::aleatorio), c0 = pol(R, 2100, Relleno::aleatorio);
         const BigInt sig_ref = rand_below(BigInt(1000000007));
 
         set_seed(909);
         const Fp64 K{BigInt(ps)};  // cuerpo nuevo: caché FFT vacía
-        const P m = pol(K, 131, false), a = pol(K, 259, false), b = pol(K, 2101, false), c = pol(K, 2100, false);
+        const P m = pol(K, 131, Relleno::aleatorio), a = pol(K, 259, Relleno::aleatorio), b = pol(K, 2101, Relleno::aleatorio), c = pol(K, 2100, Relleno::aleatorio);
         bool ok = m == P(K, m0.coeffs()) && a == P(K, a0.coeffs()) && b == P(K, b0.coeffs()) && c == P(K, c0.coeffs());
         const P::Reducer red(m);
         ok = ok && red.reduce(a) == a.divmod_school(m).second;

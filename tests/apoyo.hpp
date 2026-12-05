@@ -109,10 +109,15 @@ bool throws_exactly(Fn&& f, std::string* msg = nullptr) {
     return false;
 }
 
-// Vector de n elementos de Fp64: todos p-1 si maximo, o aleatorios del cuerpo.
-inline std::vector<std::uint64_t> vector_fp64(const alcp::Fp64& K, std::size_t n, bool maximo) {
+// Cómo se llenan los vectores de prueba: elementos al azar del cuerpo, o todos
+// p - 1 (el peor caso de los acarreos).  kRellenos recorre los dos.
+enum class Relleno { aleatorio, maximo };
+inline constexpr Relleno kRellenos[] = {Relleno::aleatorio, Relleno::maximo};
+
+// Vector de n elementos de Fp64 llenado según r (aleatorio consume K.random()).
+inline std::vector<std::uint64_t> vector_fp64(const alcp::Fp64& K, std::size_t n, Relleno r) {
     std::vector<std::uint64_t> v(n);
-    for (auto& x : v) x = maximo ? K.modulus64() - 1 : K.random();
+    for (auto& x : v) x = r == Relleno::maximo ? K.modulus64() - 1 : K.random();
     return v;
 }
 
@@ -127,15 +132,28 @@ inline alcp::Poly<alcp::Fp64> compone_ref(const alcp::Poly<alcp::Fp64>& g, const
     return acc.divmod_school(m).second;
 }
 
-// Euclides clásico con el % de Poly: copia del bucle original de gcd_classic.
-template <class F>
-alcp::Poly<F> mcd_clasico(alcp::Poly<F> a, alcp::Poly<F> b) {
+// Euclides de referencia con el resto que se le pase: resto(a, b) = a mod b.
+template <class F, class Resto>
+alcp::Poly<F> mcd_con(alcp::Poly<F> a, alcp::Poly<F> b, Resto resto) {
     while (!b.is_zero()) {
-        alcp::Poly<F> r = a % b;
+        alcp::Poly<F> r = resto(a, b);
         a = std::move(b);
         b = std::move(r);
     }
     return a.is_zero() ? a : a.monic();
+}
+
+// Euclides clásico con el % de Poly: copia del bucle original de gcd_classic.
+template <class F>
+alcp::Poly<F> mcd_clasico(alcp::Poly<F> a, alcp::Poly<F> b) {
+    return mcd_con(std::move(a), std::move(b), [](const alcp::Poly<F>& x, const alcp::Poly<F>& y) { return x % y; });
+}
+
+// Euclides con divmod_school (genérico, no pasa por euclides::): referencia lenta.
+template <class F>
+alcp::Poly<F> mcd_escolar(alcp::Poly<F> a, alcp::Poly<F> b) {
+    return mcd_con(std::move(a), std::move(b),
+                   [](const alcp::Poly<F>& x, const alcp::Poly<F>& y) { return x.divmod_school(y).second; });
 }
 
 // ¿Es a menor que b en el orden canónico del cuerpo? (menor() si existe; si no, operator<).
@@ -143,17 +161,6 @@ template <class K>
 bool menor_elem(const K& F, const typename K::Elem& a, const typename K::Elem& b) {
     if constexpr (requires { F.menor(a, b); }) return F.menor(a, b);
     else return a < b;
-}
-
-// Euclides con divmod_school (genérico, no pasa por euclides::): referencia lenta.
-template <class F>
-alcp::Poly<F> mcd_escolar(alcp::Poly<F> a, alcp::Poly<F> b) {
-    while (!b.is_zero()) {
-        alcp::Poly<F> r = a.divmod_school(b).second;
-        a = std::move(b);
-        b = std::move(r);
-    }
-    return a.is_zero() ? a : a.monic();
 }
 
 // a^k mod m: cadena de cuadrados con los productos de la regla Auto y un Reducer
