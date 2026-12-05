@@ -961,8 +961,7 @@ struct OpsCuerpo {
 // Exclusivo de Fp.
 struct OpsFp {
     static std::shared_ptr<FpW> crear(const BigInt& p, const std::string& backend) {
-        const bool gmp = backend_gmp(backend);
-        return std::make_shared<FpW>(p, gmp);
+        return std::make_shared<FpW>(p, backend_gmp(backend));
     }
     static int n(const FpW& /*f*/) { return 1; }
 };
@@ -975,12 +974,10 @@ inline const Fq64& ref_fq(const FqTab& k) { return k.reference(); }
 // Exclusivo de Fq.
 struct OpsFq {
     static std::shared_ptr<FqW> crear_q(const BigInt& q, const std::string& backend) {
-        const bool gmp = backend_gmp(backend);
-        return std::make_shared<FqW>(q, gmp);
+        return std::make_shared<FqW>(q, backend_gmp(backend));
     }
     static std::shared_ptr<FqW> crear_mod(const BigInt& p, const std::vector<BigInt>& g, const std::string& backend) {
-        const bool gmp = backend_gmp(backend);
-        return std::make_shared<FqW>(p, g, gmp);
+        return std::make_shared<FqW>(p, g, backend_gmp(backend));
     }
     static unsigned long n(const FqW& f) { return en(f, [](const auto& K) { return K.extension_degree(); }); }
     static std::vector<BigInt> modulus(const FqW& f) { return en(f, [](const auto& K) { return K.modulus(); }); }
