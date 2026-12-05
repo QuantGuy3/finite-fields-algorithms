@@ -91,68 +91,107 @@ def letras(texto: str) -> Set[str]:
     return {c for c in texto if c.isalpha()}
 
 
+def _fin_de_racha(texto: str, i: int, pertenece: Callable[[str], bool]) -> int:
+    """Primera posición desde ``i`` cuyo carácter no cumple ``pertenece``."""
+    j, n = i, len(texto)
+    while j < n and pertenece(texto[j]):
+        j += 1
+    return j
+
+
+class _Lexico:
+    """Analizador léxico: cada lector consume un token desde ``i`` y devuelve
+    la posición siguiente."""
+
+    def __init__(self, texto: str, nombres: Mapping[str, object]):
+        self.texto = texto
+        self.nombres = nombres
+        # Nombres ordenados del más largo al más corto (coincidencia más larga).
+        self.candidatos = sorted(nombres, key=len, reverse=True)
+        self.toks: List[Token] = []
+
+    def tokens(self) -> List[Token]:
+        i, n = 0, len(self.texto)
+        while i < n:
+            i = self._lector(self.texto[i])(i)
+        self.toks.append(Token(FIN, None, n))
+        return self.toks
+
+    def _lector(self, c: str) -> Callable[[int], int]:
+        """Lector que corresponde al carácter ``c``."""
+        if c.isspace():
+            return self._espacio
+        if c in _DIGITOS:
+            return self._numero
+        if c in _SUPER:
+            return self._superindice
+        if c.isalpha():
+            return self._letras
+        if c in _OPERADORES:
+            return self._operador
+        if c in "()":
+            return self._parentesis
+        return self._inesperado
+
+    def _espacio(self, i: int) -> int:
+        return i + 1
+
+    def _numero(self, i: int) -> int:
+        j = _fin_de_racha(self.texto, i, _DIGITOS.__contains__)
+        self.toks.append(Token(NUM, entero_decimal(self.texto[i:j]), i))
+        return j
+
+    def _superindice(self, i: int) -> int:
+        texto = self.texto
+        j = _fin_de_racha(texto, i, _SUPER.__contains__)
+        cifras = "".join(_SUPER[ch] for ch in texto[i:j])
+        try:
+            valor = entero_decimal(cifras)
+        except ValueError:
+            raise _error(texto, i, f"superíndice no válido: {texto[i:j]!r}") from None
+        self.toks.append(Token(SUP, valor, i))
+        return j
+
+    def _letras(self, i: int) -> int:
+        """Reparte la secuencia de letras entre los nombres conocidos."""
+        j = _fin_de_racha(self.texto, i, str.isalpha)
+        k = i
+        while k < j:
+            k += len(self._variable(k, j))
+        return j
+
+    def _variable(self, k: int, j: int) -> str:
+        """Añade el nombre más largo que empieza en ``k`` sin pasar de ``j``."""
+        for nombre in self.candidatos:
+            if self.texto.startswith(nombre, k) and k + len(nombre) <= j:
+                self.toks.append(Token(VAR, nombre, k))
+                return nombre
+        conocidas = ", ".join(sorted(self.nombres)) or "ninguna"
+        raise _error(self.texto, k, f"variable desconocida {self.texto[k:j]!r} "
+                                    f"(variables válidas: {conocidas})")
+
+    def _operador(self, i: int) -> int:
+        if self.texto.startswith("**", i):
+            self.toks.append(Token(OP, "^", i))
+            return i + 2
+        self.toks.append(Token(OP, _OPERADORES[self.texto[i]], i))
+        return i + 1
+
+    def _parentesis(self, i: int) -> int:
+        c = self.texto[i]
+        self.toks.append(Token(ABRE if c == "(" else CIERRA, c, i))
+        return i + 1
+
+    def _inesperado(self, i: int) -> int:
+        c = self.texto[i]
+        pista = " (los números decimales no están admitidos: usa fracciones como 1/2)" \
+            if c in ".," else ""
+        raise _error(self.texto, i, f"carácter inesperado {c!r}{pista}")
+
+
 def tokenizar(texto: str, nombres: Mapping[str, object]) -> List[Token]:
     """Divide ``texto`` en tokens; las variables deben estar en ``nombres``."""
-    toks: List[Token] = []
-    i, n = 0, len(texto)
-    # Nombres ordenados del más largo al más corto (coincidencia más larga).
-    candidatos = sorted(nombres, key=len, reverse=True)
-    while i < n:
-        c = texto[i]
-        if c.isspace():
-            i += 1
-        elif c in _DIGITOS:
-            j = i
-            while j < n and texto[j] in _DIGITOS:
-                j += 1
-            toks.append(Token(NUM, entero_decimal(texto[i:j]), i))
-            i = j
-        elif c in _SUPER:
-            j = i
-            while j < n and texto[j] in _SUPER:
-                j += 1
-            cifras = "".join(_SUPER[ch] for ch in texto[i:j])
-            try:
-                valor = entero_decimal(cifras)
-            except ValueError:
-                raise _error(texto, i, f"superíndice no válido: {texto[i:j]!r}") from None
-            toks.append(Token(SUP, valor, i))
-            i = j
-        elif c.isalpha():
-            j = i
-            while j < n and texto[j].isalpha():
-                j += 1
-            # Reparto de la secuencia de letras entre los nombres conocidos.
-            k = i
-            while k < j:
-                for nombre in candidatos:
-                    if texto.startswith(nombre, k) and k + len(nombre) <= j:
-                        toks.append(Token(VAR, nombre, k))
-                        k += len(nombre)
-                        break
-                else:
-                    conocidas = ", ".join(sorted(nombres)) or "ninguna"
-                    raise _error(texto, k, f"variable desconocida {texto[k:j]!r} "
-                                           f"(variables válidas: {conocidas})")
-            i = j
-        elif c == "*" and texto.startswith("**", i):
-            toks.append(Token(OP, "^", i))
-            i += 2
-        elif c in _OPERADORES:
-            toks.append(Token(OP, _OPERADORES[c], i))
-            i += 1
-        elif c == "(":
-            toks.append(Token(ABRE, c, i))
-            i += 1
-        elif c == ")":
-            toks.append(Token(CIERRA, c, i))
-            i += 1
-        else:
-            pista = " (los números decimales no están admitidos: usa fracciones como 1/2)" \
-                if c in ".," else ""
-            raise _error(texto, i, f"carácter inesperado {c!r}{pista}")
-    toks.append(Token(FIN, None, n))
-    return toks
+    return _Lexico(texto, nombres).tokens()
 
 
 class _Analizador:
