@@ -16,6 +16,7 @@
 //   g++ -std=c++23 -O3 -Iinclude -Wa,-mbig-obj bench/calibra_fpn.cpp -lgmpxx -lgmp -static -o build/calibra_fpn.exe
 #include "alcp/alcp.hpp"
 #include "medida.hpp"
+#include "../tests/apoyo.hpp"  // Rng y rand_ints: los mismos valores que los tests
 
 #include <algorithm>
 #include <chrono>
@@ -24,6 +25,14 @@
 #include <vector>
 
 using namespace alcp;
+using apoyo::Rng;
+
+// n enteros en [0, p) con el último distinto de 0 (el grado es el pedido).
+std::vector<BigInt> enteros(Rng& R, const BigInt& p, std::size_t n) {
+    std::vector<BigInt> v = apoyo::rand_ints(R, p, n);
+    if (v.back() == 0) v.back() = 1;
+    return v;
+}
 
 namespace {
 
@@ -48,33 +57,6 @@ void compara(const std::string& nombre, Fa&& f, Fb&& g, int rondas = 5) {
     };
     std::printf("  %-34s Fp %s   FpN %s   %5.2fx\n", nombre.c_str(), fmt(a).c_str(), fmt(b).c_str(), a / b);
     std::fflush(stdout);
-}
-
-struct Rng {
-    std::uint64_t s;
-    std::uint64_t next() {
-        std::uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    BigInt below(const BigInt& n) {
-        BigInt r = 0;
-        for (std::size_t i = 0; i < bit_length(n) + 64; i += 64) {
-            const std::uint64_t x = next();
-            BigInt w;
-            mpz_import(w.get_mpz_t(), 1, -1, 8, 0, 0, &x);
-            r = (r << 64) + w;
-        }
-        return r % n;
-    }
-};
-
-std::vector<BigInt> enteros(Rng& R, const BigInt& p, std::size_t n) {
-    std::vector<BigInt> v;
-    for (std::size_t i = 0; i < n; ++i) v.push_back(R.below(p));
-    if (v.back() == 0) v.back() = 1;
-    return v;
 }
 
 template <std::size_t N>
