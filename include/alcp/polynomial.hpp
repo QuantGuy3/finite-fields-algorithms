@@ -3440,6 +3440,11 @@ private:
             (void)K; (void)L;
             return small >= 128 || (small >= 64 && large <= 4 * small);
         }
+        return prefer_fft_backend(K, small, large, L);
+    }
+
+    // Fp y F_q: según el motor de transformadas del cuerpo.
+    static bool prefer_fft_backend(const Field& K, std::size_t small, std::size_t large, std::size_t L) {
         switch (fft::backend(K)) {
             case fft::Backend::Word: return L >= 4;
             case fft::Backend::Limb: return small >= 16 || (small >= 8 && L <= 128);
@@ -3461,16 +3466,15 @@ private:
     static bool pide_raiz_como_fp(const Field& K, std::size_t small, std::size_t large, std::size_t L, bool can_fft,
                                   bool old_fft) {
         (void)large;
-        bool use = false;
-        if (can_fft) {
-            if (mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= fft::word::kMaxBits)
-                use = L >= 4;                                   // Backend::Word
-            else
-                use = small >= 16 || (small >= 8 && L <= 128);  // Backend::Limb (p impar)
-        }
-        if (use && !old_fft) use = false;  // la caché está vacía
+        const bool use = can_fft && old_fft && fft_como_fp(K, small, L);  // con la caché vacía, no
         if (old_fft && !use) return true;
         return use && small < 32;
+    }
+
+    // prefer_fft de Poly<Fp> con su backend: Word si p < 2^62, Limb (p impar) si no.
+    static bool fft_como_fp(const Field& K, std::size_t small, std::size_t L) {
+        if (mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= fft::word::kMaxBits) return L >= 4;
+        return small >= 16 || (small >= 8 && L <= 128);
     }
 
     // ---- Frobenius (fase 4, nivel B) ----------------------------------------
@@ -3601,52 +3605,7 @@ private:
         return ALCP_HGCD_UMBRAL;  // solo para calibrar (bench/calibra_hgcd.cpp)
 #endif
         if constexpr (fft::NativeWordField<Field>) {
-            const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
-            if (ext) {  // gcd_ext: sin cambios desde la fase 7
-                if (hgcd_con_ntt(K) || bits <= 16) return 256;
-                return 1024;
-            }
-            // gcd, fase 9.  El Euclides clásico es mucho más rápido que cuando
-            // se fijaron los umbrales (filas AVX2 de la fase 8 con p < 2^31 y
-            // paso sin inversión de la fase 9) y el half-GCD no ha cambiado.
-            // bench/calibra_hgcd_nivel.cpp (Zen 3, en serie; clásico / un nivel
-            // de half-GCD seguido del clásico, grados n y n - 1):
-            //      n          1024 1536 2048 3072 4096 6144 8192 12288 16384
-            //   con NTT:
-            //   F_998244353   0,49 0,45 0,58 0,57 0,77 0,79 1,09 1,10 1,58
-            //   F_65537       0,50 0,48 0,61 0,55 0,90 0,81 1,12 1,16 1,66
-            //   F_(29·2^57+1) 1,12 1,25 1,47 1,55 1,89 2,05 2,45 2,55 2,82
-            //   sin NTT:
-            //   F_101         0,65 0,83 0,77 0,95 1,03 1,24 1,35 1,64 1,70
-            //   F_65521       0,53 0,63 0,59 0,69 0,75 0,90 1,00 1,20 1,34
-            //   F_1048573     0,49 0,56 0,53 0,60 0,67 0,79 0,88 1,05 1,17
-            //   F_(2^31-1)    0,38 0,41 0,39 0,42 0,50 0,56 0,69 0,74 0,90
-            //   F_4294967311  0,69 0,75 0,86 0,98 1,20 1,38 1,57 1,88 2,01
-            //   F_(2^61-1)    0,65 0,70 0,77 0,83 0,95 1,10 1,25 1,43 1,67
-            // Es decir, con los umbrales anteriores (1792 con NTT, 768 con p <
-            // 2^16) gcd era hasta 2 veces MÁS LENTO que el clásico entre esos
-            // grados y los nuevos.  Umbral: el primer grado en que gana.  Con
-            // p < 2^31 sin NTT crece con los bits de p (los huecos de
-            // Kronecker): 4096 hasta 8 bits, 8192 hasta 16, 12288 hasta 20 y
-            // 24576 (extrapolado) hasta 31.  Con p >= 2^31 el clásico usa las
-            // filas escalares: 1024 con NTT (no se midió por debajo); sin NTT,
-            // 4096 hasta 48 bits y 6144 por encima.
-            const euclides::W p = K.modulus64();
-            if (p >= (euclides::W(1) << 31)) {
-                if (hgcd_con_ntt(K)) return 1024;
-                return bits <= 48 ? 4096 : 6144;
-            }
-            if (!euclides::usa_avx2(p)) {
-                // Sin AVX2 el clásico es el de la fase 7: sus umbrales (no se
-                // han vuelto a medir con el paso sin inversión).
-                if (hgcd_con_ntt(K)) return 1792;
-                return bits <= 16 ? 768 : 4096;
-            }
-            if (hgcd_con_ntt(K)) return 8192;
-            if (bits <= 8) return 4096;
-            if (bits <= 16) return 8192;
-            if (bits <= 20) return 12288;
-            return 24576;
+            return umbral_hgcd_palabra(K, ext);
         } else if constexpr (std::is_same_v<Elem, BigInt>) {
             // Fase 10 (gcd): con el Euclides en sitio, un nivel de half-GCD
             // gana desde 640 (bench/calibra_hgcd_nivel.cpp -DOTROS_CUERPOS,
@@ -3672,42 +3631,96 @@ private:
             (void)K;
             return ext ? 768 : 2048;
         } else {
-            if (ext) {
-                // Fase 12 (gcd_ext con el clásico en sitio; -DEXT_OTROS).  Antes
-                // 192 en todos estos cuerpos (heredado, sin medir en FqTab).
-                //   FqTab (F_256 y F_(7^4)): 192 0,58-0,62x; 512 0,68-0,76x;
-                //     1024 0,78-0,79x; 2048 0,86-0,95x; 4096 1,15x (F_256).
-                //   FqSwar (F_(3^30)): 128 1,01x; 192 1,07x; 256 1,14x.
-                //   Fq64 con p pequeño (F_9): 128 0,96x; 192 1,02x; 256 1,10x.
-                //   Fq64 con p grande (F_((2^61-1)^2)): 256 0,89x; 384 0,99x;
-                //     512 1,05x; 768 1,15x.
-                if constexpr (kRepresentaFq64) {
-                    (void)K;
-                    return 4096;
-                } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
-                    (void)K;
-                    return 192;
-                } else {
-                    return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 ? 192 : 512;
-                }
-            }
-            // Fase 10 (gcd), mismo barrido:
-            //   FqTab: el half-GCD no gana en ningún grado medido (F_256 y
-            //     F_(7^4), de 256 a 16384: 0,22-0,67x, salvo F_256 en 8192,
-            //     0,99x).  Con el umbral anterior, 384, gcd era unas 3 veces
-            //     más lento que el clásico desde ese grado.  No se usa.
-            //   Fq64 con p pequeño (F_9): 384 1,05x; 512 1,16x; 1024 1,7x.
-            //   Fq64 con p grande (F_((2^61-1)^2)): 768 0,96x; 1024 1,07x;
-            //     2048 1,5x.   FqSwar (F_(3^30)): 256 0,93x; 384 1,17x.
+            return umbral_hgcd_extension(K, ext);
+        }
+    }
+
+    static std::size_t umbral_hgcd_palabra(const Field& K, bool ext) {
+        const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
+        if (ext) return hgcd_con_ntt(K) || bits <= 16 ? 256 : 1024;  // gcd_ext: sin cambios desde la fase 7
+        return umbral_gcd_palabra(K, bits);
+    }
+
+        // gcd, fase 9.  El Euclides clásico es mucho más rápido que cuando
+        // se fijaron los umbrales (filas AVX2 de la fase 8 con p < 2^31 y
+        // paso sin inversión de la fase 9) y el half-GCD no ha cambiado.
+        // bench/calibra_hgcd_nivel.cpp (Zen 3, en serie; clásico / un nivel
+        // de half-GCD seguido del clásico, grados n y n - 1):
+        //      n          1024 1536 2048 3072 4096 6144 8192 12288 16384
+        //   con NTT:
+        //   F_998244353   0,49 0,45 0,58 0,57 0,77 0,79 1,09 1,10 1,58
+        //   F_65537       0,50 0,48 0,61 0,55 0,90 0,81 1,12 1,16 1,66
+        //   F_(29·2^57+1) 1,12 1,25 1,47 1,55 1,89 2,05 2,45 2,55 2,82
+        //   sin NTT:
+        //   F_101         0,65 0,83 0,77 0,95 1,03 1,24 1,35 1,64 1,70
+        //   F_65521       0,53 0,63 0,59 0,69 0,75 0,90 1,00 1,20 1,34
+        //   F_1048573     0,49 0,56 0,53 0,60 0,67 0,79 0,88 1,05 1,17
+        //   F_(2^31-1)    0,38 0,41 0,39 0,42 0,50 0,56 0,69 0,74 0,90
+        //   F_4294967311  0,69 0,75 0,86 0,98 1,20 1,38 1,57 1,88 2,01
+        //   F_(2^61-1)    0,65 0,70 0,77 0,83 0,95 1,10 1,25 1,43 1,67
+        // Es decir, con los umbrales anteriores (1792 con NTT, 768 con p <
+        // 2^16) gcd era hasta 2 veces MÁS LENTO que el clásico entre esos
+        // grados y los nuevos.  Umbral: el primer grado en que gana.  Con
+        // p < 2^31 sin NTT crece con los bits de p (los huecos de
+        // Kronecker): 4096 hasta 8 bits, 8192 hasta 16, 12288 hasta 20 y
+        // 24576 (extrapolado) hasta 31.  Con p >= 2^31 el clásico usa las
+        // filas escalares: 1024 con NTT (no se midió por debajo); sin NTT,
+        // 4096 hasta 48 bits y 6144 por encima.
+    static std::size_t umbral_gcd_palabra(const Field& K, std::size_t bits) {
+        const euclides::W p = K.modulus64();
+        const bool ntt = hgcd_con_ntt(K);
+        if (p >= (euclides::W(1) << 31)) return ntt ? 1024 : (bits <= 48 ? 4096 : 6144);
+        // Sin AVX2 el clásico es el de la fase 7: sus umbrales (no se han
+        // vuelto a medir con el paso sin inversión).
+        if (!euclides::usa_avx2(p)) return ntt ? 1792 : (bits <= 16 ? 768 : 4096);
+        return umbral_gcd_avx2(ntt, bits);
+    }
+
+    // p < 2^31 con las filas AVX2 del Euclides clásico.
+    static constexpr std::size_t umbral_gcd_avx2(bool ntt, std::size_t bits) {
+        if (ntt) return 8192;
+        if (bits <= 8) return 4096;
+        if (bits <= 16) return 8192;
+        return bits <= 20 ? 12288 : 24576;
+    }
+
+    // F_q (Fq64, FqTab, FqSwar, Fq y FqN).
+    static std::size_t umbral_hgcd_extension(const Field& K, bool ext) {
+        if (ext) {
+            // Fase 12 (gcd_ext con el clásico en sitio; -DEXT_OTROS).  Antes
+            // 192 en todos estos cuerpos (heredado, sin medir en FqTab).
+            //   FqTab (F_256 y F_(7^4)): 192 0,58-0,62x; 512 0,68-0,76x;
+            //     1024 0,78-0,79x; 2048 0,86-0,95x; 4096 1,15x (F_256).
+            //   FqSwar (F_(3^30)): 128 1,01x; 192 1,07x; 256 1,14x.
+            //   Fq64 con p pequeño (F_9): 128 0,96x; 192 1,02x; 256 1,10x.
+            //   Fq64 con p grande (F_((2^61-1)^2)): 256 0,89x; 384 0,99x;
+            //     512 1,05x; 768 1,15x.
             if constexpr (kRepresentaFq64) {
                 (void)K;
-                return kHgcdNunca;
+                return 4096;
             } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
                 (void)K;
-                return 384;
+                return 192;
             } else {
-                return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 ? 384 : 1024;
+                return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 ? 192 : 512;
             }
+        }
+        // Fase 10 (gcd), mismo barrido:
+        //   FqTab: el half-GCD no gana en ningún grado medido (F_256 y
+        //     F_(7^4), de 256 a 16384: 0,22-0,67x, salvo F_256 en 8192,
+        //     0,99x).  Con el umbral anterior, 384, gcd era unas 3 veces
+        //     más lento que el clásico desde ese grado.  No se usa.
+        //   Fq64 con p pequeño (F_9): 384 1,05x; 512 1,16x; 1024 1,7x.
+        //   Fq64 con p grande (F_((2^61-1)^2)): 768 0,96x; 1024 1,07x;
+        //     2048 1,5x.   FqSwar (F_(3^30)): 256 0,93x; 384 1,17x.
+        if constexpr (kRepresentaFq64) {
+            (void)K;
+            return kHgcdNunca;
+        } else if constexpr (requires(std::size_t m) { K.kronecker16(m); }) {
+            (void)K;
+            return 384;
+        } else {
+            return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 ? 384 : 1024;
         }
     }
 
@@ -4031,24 +4044,27 @@ private:
             // deja en 128.  FpN<4>: 64 0,93x; 96 1,09x; 128 1,24x: desde 96.
             return small >= (detail::palabras_fpn_v<Field> == 4 ? 96 : 128);
 #endif
-        } else if constexpr (ks::Extension<Field> || kRepresentaFq64) {
+        } else if constexpr (ks::Extension<Field> || kRepresentaFq64 || std::is_same_v<Elem, BigInt>) {
             // Fase 7: FqTab elige «Kronecker» en los mismos casos que Fq64, y
             // por tanto tampoco la FFT: si no, en un cuerpo con FFT (p. ej.
             // F_(193^2)) haría transformadas donde Fq64 no las hace y
             // construiría las tablas (y la raíz, con el generador) antes.
             // mul_kronecker_auto lo resuelve con Karatsuba sobre sus palabras.
-            (void)K; (void)can_fft;
-            return true;
-        } else if constexpr (std::is_same_v<Elem, BigInt>) {
+            // Fp (elementos BigInt) también lo elige siempre.
             (void)K; (void)can_fft;
             return true;
         } else if constexpr (fft::NativeWordField<Field>) {
-            if (can_fft) return false;
-            return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 || small >= 256;
+            return kronecker_palabra(K, small, can_fft);
         } else {
             (void)K; (void)can_fft;
             return false;
         }
+    }
+
+    // Fp64: sin NTT para el tamaño, Kronecker con p de 32 bits o desde 256.
+    static bool kronecker_palabra(const Field& K, std::size_t small, bool can_fft) {
+        if (can_fft) return false;
+        return mpz_sizeinbase(K.characteristic().get_mpz_t(), 2) <= 32 || small >= 256;
     }
 
     // ---- División de Newton (fase 4) ----------------------------------------
@@ -4124,49 +4140,74 @@ private:
     static bool prefer_newton(const Field& K, std::size_t n, std::size_t d1, bool amortizado = false) {
         const std::size_t small = std::min(n, d1);
         if constexpr (std::is_same_v<Field, Fp64>) {
-            // (La NTT debe existir para el cociente, 2·small, y para el resto,
-            // n: si no, Reducer y divmod no usarían las transformadas fijas.)
-            if (medio::carriles32(K.modulus64()) && fft::fft_exponent(K, 2 * small) >= 0 &&
-                fft::fft_exponent(K, n) >= 0) {
-#ifdef ALCP_NEWTON32
-                return small >= (amortizado ? kNewton32Amort : kNewton32);
-#else
-                using U = medio::UmbralesNewton32;
-                const bool barata = K.acc64_cabe(small + 1);  // la escolar acumula en 64 bits
-                if (!amortizado) return small >= (barata ? U::aislada_barata : U::aislada_cara);
-                if (tabla::aplicable(K, n)) return small >= U::tabla;
-                return small >= (barata ? U::amortizada_barata : U::amortizada_cara);
-#endif
-            }
+            if (newton32_aplicable(K, n, small)) return newton32_conviene(K, n, small, amortizado);
         }
         if (small < 32) return false;  // por debajo, la escolar gana en todos los cuerpos medidos
-        const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
-        std::size_t umbral = kNunca;
+        return small >= umbral_newton(K, small, amortizado);
+    }
+
+    // Fp64 con la NTT de 32 bits.  (La NTT debe existir para el cociente,
+    // 2·small, y para el resto, n: si no, Reducer y divmod no usarían las
+    // transformadas fijas.)
+    static bool newton32_aplicable(const Field& K, std::size_t n, std::size_t small) {
+        return medio::carriles32(K.modulus64()) && fft::fft_exponent(K, 2 * small) >= 0 &&
+               fft::fft_exponent(K, n) >= 0;
+    }
+
+    static bool newton32_conviene(const Field& K, std::size_t n, std::size_t small, bool amortizado) {
+#ifdef ALCP_NEWTON32
+        (void)K; (void)n;
+        return small >= (amortizado ? kNewton32Amort : kNewton32);
+#else
+        using U = medio::UmbralesNewton32;
+        const bool barata = K.acc64_cabe(small + 1);  // la escolar acumula en 64 bits
+        if (!amortizado) return small >= (barata ? U::aislada_barata : U::aislada_cara);
+        if (tabla::aplicable(K, n)) return small >= U::tabla;
+        return small >= (barata ? U::amortizada_barata : U::amortizada_cara);
+#endif
+    }
+
+    // Menor small (>= 32) con el que Newton gana a la escolar, por tipo de cuerpo.
+    static std::size_t umbral_newton(const Field& K, std::size_t small, bool amortizado) {
         if constexpr (fft::NativeWordField<Field>) {
-            // Fase 7: recalibrado (ver el comentario de arriba).
-            if (bits <= 16) umbral = amortizado ? 80 : 384;
-            else if (bits <= 32 && fft::fft_exponent(K, 2 * small) >= 0) umbral = amortizado ? 112 : 224;
-            else if (bits <= 32) umbral = amortizado ? 192 : 768;
-            else umbral = amortizado ? 512 : 1792;
+            return umbral_newton_palabra(K, small, amortizado);
         } else if constexpr (std::is_same_v<Elem, BigInt>) {
-            umbral = amortizado ? 96 : 256;
+            return amortizado ? 96 : 256;
         } else if constexpr (detail::es_fpn_v<Field>) {
-            // Fase 7 (F_(2^127-1), con carga, productos de Kronecker):
-            // amortizada gana desde ~384 (512: 0,57 frente a 0,81 ms de la
-            // escolar); aislada desde 1024 (2,7 frente a 3,2 ms).
-            // Fase 11, FpN<3> y FpN<4> (bench/calibra_newton.cpp -DSOLO_FPN,
-            // p de 192 y 255 bits, escolar / Newton): amortizada, empate a
-            // 256 y 1,19-1,33x a 320, así que desde 288; aislada, FpN<4>
-            // 0,91x a 512 y 1,09x a 640, y FpN<3> 0,90x a 640 y 1,08x a 768.
-            if (detail::palabras_fpn_v<Field> == 4) umbral = amortizado ? 288 : 640;
-            else if (detail::palabras_fpn_v<Field> == 3) umbral = amortizado ? 288 : 768;
-            else umbral = amortizado ? 384 : 1024;
+            return umbral_newton_fpn(amortizado);
         } else if constexpr (requires { K.extension_degree(); }) {
-            const std::size_t e = std::max<std::size_t>(1, K.extension_degree());
-            if (bits <= 32) umbral = amortizado ? std::max<std::size_t>(32, 192 / e) : std::max<std::size_t>(64, 1024 / e);
-            else umbral = amortizado ? 384 : 1024;
+            return umbral_newton_extension(K, amortizado);
         }
-        return small >= umbral;
+        return kNunca;
+    }
+
+    // Fase 7: recalibrado (ver el comentario de arriba).
+    static std::size_t umbral_newton_palabra(const Field& K, std::size_t small, bool amortizado) {
+        const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
+        if (bits <= 16) return amortizado ? 80 : 384;
+        if (bits > 32) return amortizado ? 512 : 1792;
+        if (fft::fft_exponent(K, 2 * small) >= 0) return amortizado ? 112 : 224;
+        return amortizado ? 192 : 768;
+    }
+
+    // Fase 7 (F_(2^127-1), con carga, productos de Kronecker): amortizada gana
+    // desde ~384 (512: 0,57 frente a 0,81 ms de la escolar); aislada desde 1024
+    // (2,7 frente a 3,2 ms).  Fase 11, FpN<3> y FpN<4>
+    // (bench/calibra_newton.cpp -DSOLO_FPN, p de 192 y 255 bits, escolar /
+    // Newton): amortizada, empate a 256 y 1,19-1,33x a 320, así que desde 288;
+    // aislada, FpN<4> 0,91x a 512 y 1,09x a 640, y FpN<3> 0,90x a 640 y 1,08x a 768.
+    static constexpr std::size_t umbral_newton_fpn(bool amortizado) {
+        constexpr std::size_t palabras = detail::palabras_fpn_v<Field>;
+        if (amortizado) return palabras >= 3 ? 288 : 384;
+        if (palabras == 4) return 640;
+        return palabras == 3 ? 768 : 1024;
+    }
+
+    static std::size_t umbral_newton_extension(const Field& K, bool amortizado) {
+        const std::size_t bits = mpz_sizeinbase(K.characteristic().get_mpz_t(), 2);
+        if (bits > 32) return amortizado ? 384 : 1024;
+        const std::size_t e = std::max<std::size_t>(1, K.extension_degree());
+        return amortizado ? std::max<std::size_t>(32, 192 / e) : std::max<std::size_t>(64, 1024 / e);
     }
 
     // Los d1 primeros coeficientes de rev(g) (de mayor a menor grado de g),
