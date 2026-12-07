@@ -570,30 +570,34 @@ private:
     // de uno por bit a 1).  El valor es el mismo con cualquier cadena.
     Elem pow_nonneg(const Elem& a, mpz_srcptr e) const {
         if (mpz_sgn(e) == 0) return R1_;
+        if (mpz_size(e) == 1) return pow_palabra(a, static_cast<u64>(mpz_getlimbn(e, 0)));
+        return pow_ventana4(a, e);
+    }
+
+private:
+    // a^x (x > 0) binario de izquierda a derecha.
+    Elem pow_palabra(const Elem& a, u64 x) const {
         Elem r = R1_;
-        if (mpz_size(e) == 1) {
-            const u64 x = static_cast<u64>(mpz_getlimbn(e, 0));
-            for (int i = 63 - __builtin_clzll(x); i >= 0; --i) {
-                r = mont_mul(r, r);
-                if ((x >> i) & 1U) r = mont_mul(r, a);
-            }
-            return r;
+        for (int i = 63 - __builtin_clzll(x); i >= 0; --i) {
+            r = mont_mul(r, r);
+            if ((x >> i) & 1U) r = mont_mul(r, a);
         }
+        return r;
+    }
+
+    // a^e (e de más de una palabra) con ventana fija de 4 bits.
+    Elem pow_ventana4(const Elem& a, mpz_srcptr e) const {
         Elem tab[16];
         tab[0] = R1_;
         tab[1] = a;
         for (int i = 2; i < 16; ++i) tab[i] = mont_mul(tab[i - 1], a);
         const mp_limb_t* le = mpz_limbs_read(e);
-        bool primero = true;
-        for (std::size_t d = (mpz_sizeinbase(e, 2) + 3) / 4; d-- > 0;) {
-            const unsigned dig = static_cast<unsigned>(le[d / 16] >> (4 * (d % 16))) & 15U;
-            if (primero) {
-                r = tab[dig];  // el dígito más alto no es nulo
-                primero = false;
-                continue;
-            }
+        const auto digito = [le](std::size_t d) { return static_cast<unsigned>(le[d / 16] >> (4 * (d % 16))) & 15U; };
+        std::size_t d = (mpz_sizeinbase(e, 2) + 3) / 4 - 1;
+        Elem r = tab[digito(d)];  // el dígito más alto no es nulo
+        while (d-- > 0) {
             for (int k = 0; k < 4; ++k) r = mont_mul(r, r);
-            if (dig) r = mont_mul(r, tab[dig]);
+            if (const unsigned dig = digito(d)) r = mont_mul(r, tab[dig]);
         }
         return r;
     }
