@@ -310,7 +310,7 @@ Puertas de ub-mode sobre la rama integrada, antes de publicar la versión 1.1.0.
     `convolve_word`, `FqTab::construir`).
 - **CRAP ≥ 10 partido (rama `refactor/crap`, 7-dic-2026):** como CRAP ≥ CC, se partieron
   todas las funciones propias con CC ≥ 10; ninguna queda por encima de 9 (las lambdas cuentan
-  dentro de su función). Diez commits, de `5c89e40` a `95b2fe2`. Cómo se probó:
+  dentro de su función). Diez commits, de `5c89e40` a `95b2fe2`, integrados en `main` con `4e53b6e`. Cómo se probó:
   - pins byte a byte contra las cabeceras de `main` (mismos resultados y mismo consumo del
     generador), en perfil portable y `-march=native`: políticas de despacho, tablas FFT,
     convolución, Kronecker, productos de `Poly`, mcd/DDF/factorización y `FpN::pow` con
@@ -346,7 +346,6 @@ Puertas de ub-mode sobre la rama integrada, antes de publicar la versión 1.1.0.
 
 ## Pendiente
 
-- Integrar `refactor/crap` en `main` (ver «Puertas de calidad»).
 - Añadir a la suite un producto escolar de grado ~1000, para que detecte regresiones como
   la de `mul_school64`.
 - Mutar el resto del paquete Python y otras cabeceras C++.
