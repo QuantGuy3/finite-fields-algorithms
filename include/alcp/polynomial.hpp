@@ -193,6 +193,76 @@ inline int grado(const std::vector<W>& a, int hasta) {
     return hasta;
 }
 
+// r[j] = r[j] + c1·b[j-1] + c0·b[j] mod p para j < n (b[-1] = 0), con una sola
+// reducción de Barrett por coeficiente (p < 2^31).
+[[gnu::always_inline]] inline void fila2_barrett(W* r, const W* B, std::size_t n, W c1, W c0, W p) {
+    const W mu = ~W(0) / p;
+    W prev = 0;  // b[j - 1], 0 para j = 0
+    for (std::size_t j = 0; j < n; ++j) {
+        const W s = r[j] + c1 * prev + c0 * B[j];
+        prev = B[j];
+        const W qq = static_cast<W>((static_cast<W128>(s) * mu) >> 64);
+        // mu = floor((2^64-1)/p) cumple 2^64 - p·mu <= p, así que qq es
+        // floor(s/p) o uno menos: v en [0, 2p) (revisión de la fase 7).
+        W v = s - qq * p;
+        v -= p & (0 - static_cast<W>(v >= p));
+        r[j] = v;
+    }
+}
+
+// Bucle general de resto: para cada grado dr, a += (-factor)·x^(dr-db)·b con
+// fila(a + dr - db, factor) (factor != 0).
+template <class Fila>
+[[gnu::always_inline]] inline int resto_filas(std::vector<W>& a, int da, int db, W inv_lead, W p, std::vector<W>* q,
+                                             const Fila& fila) {
+    for (int dr = da; dr >= db; --dr) {
+        const W lr = a[static_cast<std::size_t>(dr)];
+        if (lr == 0) continue;
+        const W factor = static_cast<W>(static_cast<W128>(lr) * inv_lead % p);
+        if (q) (*q)[static_cast<std::size_t>(dr - db)] = factor;
+        fila(a.data() + (dr - db), factor);
+        a[static_cast<std::size_t>(dr)] = 0;
+    }
+    return grado(a, db - 1);
+}
+
+// Fase 7: cociente de grado 1, el caso típico del Euclides, con p < 2^31 (ver
+// resto; da = db + 1, db >= 1).  Las dos filas de la división escolar (factor
+// f1 en grado da, f0 en grado db) se aplican en UNA pasada: a[j] += c1·b[j-1] +
+// c0·b[j], c = -f.  f0 depende de a[db] DESPUÉS de la primera fila, que se
+// calcula aparte.  Mismos factores (y por tanto mismo cociente) y mismo resto
+// módulo p: resultado idéntico.  La suma a[j] + c1·b + c0·b cabe en 64 bits
+// (< 2^31 + 2^63) y se reduce una sola vez (Barrett, como fma2).  Con p >= 2^31
+// no compensa (medido: F_(2^61-1) 0,94x por la reducción de 128 bits extra de
+// a[db]) y se usa el bucle general.
+// Con p < 2^31 los productos caben en 64 bits (también c1·b + a[db] < 2^62 +
+// 2^31): % de 64 bits, no de 128.
+[[gnu::always_inline]] inline int resto_grado1(std::vector<W>& a, int da, const std::vector<W>& b, int db, W inv_lead,
+                                              W p, std::vector<W>* q) {
+    const std::size_t ldb = static_cast<std::size_t>(db);
+    const auto mulmod = [p](W x, W y) { return x * y % p; };
+    const W l1 = a[static_cast<std::size_t>(da)];
+    const W f1 = l1 == 0 ? 0 : mulmod(l1, inv_lead);
+    const W c1 = f1 == 0 ? 0 : p - f1;
+    W adb = a[ldb];
+    if (c1 != 0) adb = (c1 * b[ldb - 1] + adb) % p;
+    const W f0 = adb == 0 ? 0 : mulmod(adb, inv_lead);
+    const W c0 = f0 == 0 ? 0 : p - f0;
+    if (q) {
+        (*q)[0] = f0;
+        (*q)[1] = f1;
+    }
+#if ALCP_NTT_AVX2
+    if (ldb >= kAvx2Min && usa_avx2(p))  // fase 8: la misma pasada en AVX2
+        avx2::fila2(a.data(), b.data(), ldb, c1, c0, p);
+    else
+#endif
+        fila2_barrett(a.data(), b.data(), ldb, c1, c0, p);
+    a[static_cast<std::size_t>(da)] = 0;
+    a[ldb] = 0;
+    return grado(a, db - 1);
+}
+
 // a <- a mod b en sitio (b[db] != 0, inv_lead = b[db]^{-1}); devuelve el nuevo
 // grado de a.  Si q no es nulo, guarda en él el cociente (da - db + 1
 // coeficientes).  Es la división escolar original: para cada grado dr de
@@ -202,83 +272,19 @@ inline int resto(std::vector<W>& a, int da, const std::vector<W>& b, int db, W i
                  std::vector<W>* q) {
     if (q) q->assign(da >= db ? static_cast<std::size_t>(da - db + 1) : 0, 0);
     if (da < db) return da;
+    if (da == db + 1 && db >= 1 && p < (W(1) << 31)) return resto_grado1(a, da, b, db, inv_lead, p, q);
     const std::size_t ldb = static_cast<std::size_t>(db);
-    if (da == db + 1 && db >= 1 && p < (W(1) << 31)) {
-        // Fase 7: cociente de grado 1, el caso típico del Euclides, con p < 2^31.  Las dos
-        // filas de la división escolar (factor f1 en grado da, f0 en grado db)
-        // se aplican en UNA pasada: a[j] += c1·b[j-1] + c0·b[j], c = -f.  f0
-        // depende de a[db] DESPUÉS de la primera fila, que se calcula aparte.
-        // Mismos factores (y por tanto mismo cociente) y mismo resto módulo p:
-        // resultado idéntico.  La suma a[j] + c1·b + c0·b cabe en 64 bits
-        // (< 2^31 + 2^63) y se reduce una sola vez (Barrett, como fma2).  Con
-        // p >= 2^31 no compensa (medido: F_(2^61-1) 0,94x por la reducción de
-        // 128 bits extra de a[db]) y se usa el bucle general.
-        // Con p < 2^31 los productos caben en 64 bits (también c1·b + a[db] <
-        // 2^62 + 2^31): % de 64 bits, no de 128.
-        const auto mulmod = [p](W x, W y) { return x * y % p; };
-        const W l1 = a[static_cast<std::size_t>(da)];
-        const W f1 = l1 == 0 ? 0 : mulmod(l1, inv_lead);
-        const W c1 = f1 == 0 ? 0 : p - f1;
-        W adb = a[ldb];
-        if (c1 != 0) adb = (c1 * b[ldb - 1] + adb) % p;
-        const W f0 = adb == 0 ? 0 : mulmod(adb, inv_lead);
-        const W c0 = f0 == 0 ? 0 : p - f0;
-        if (q) {
-            (*q)[0] = f0;
-            (*q)[1] = f1;
-        }
-        W* r = a.data();
-        const W* B = b.data();
 #if ALCP_NTT_AVX2
-        if (ldb >= kAvx2Min && usa_avx2(p)) {  // fase 8: la misma pasada en AVX2
-            avx2::fila2(r, B, ldb, c1, c0, p);
-            a[static_cast<std::size_t>(da)] = 0;
-            a[ldb] = 0;
-            return grado(a, db - 1);
-        }
+    // Fase 8: el mismo bucle con las filas en AVX2.  La decisión se toma fuera
+    // del bucle para no tocar el código escalar (con la rama dentro,
+    // gcd_ext_classic con p >= 2^31 perdía un 10-15 %).
+    if (ldb >= kAvx2Min && usa_avx2(p))
+        return resto_filas(a, da, db, inv_lead, p, q, [&](W* r, W f) { avx2::axpy(r, b.data(), ldb, p - f, p); });
 #endif
-        const W mu = ~W(0) / p;
-        W prev = 0;  // b[j - 1], 0 para j = 0
-        for (std::size_t j = 0; j < ldb; ++j) {
-            const W s = r[j] + c1 * prev + c0 * B[j];
-            prev = B[j];
-            const W qq = static_cast<W>((static_cast<W128>(s) * mu) >> 64);
-            // mu = floor((2^64-1)/p) cumple 2^64 - p·mu <= p, así que qq es
-            // floor(s/p) o uno menos: v en [0, 2p) (revisión de la fase 7).
-            W v = s - qq * p;
-            v -= p & (0 - static_cast<W>(v >= p));
-            r[j] = v;
-        }
-        a[static_cast<std::size_t>(da)] = 0;
-        a[ldb] = 0;
-        return grado(a, db - 1);
-    }
-#if ALCP_NTT_AVX2
-    if (ldb >= kAvx2Min && usa_avx2(p)) {
-        // Fase 8: el mismo bucle con las filas en AVX2.  La decisión se toma
-        // fuera del bucle para no tocar el código escalar (con la rama dentro,
-        // gcd_ext_classic con p >= 2^31 perdía un 10-15 %).
-        for (int dr = da; dr >= db; --dr) {
-            const W lr = a[static_cast<std::size_t>(dr)];
-            if (lr == 0) continue;
-            const W factor = static_cast<W>(static_cast<W128>(lr) * inv_lead % p);
-            if (q) (*q)[static_cast<std::size_t>(dr - db)] = factor;
-            avx2::axpy(a.data() + (dr - db), b.data(), ldb, p - factor, p);
-            a[static_cast<std::size_t>(dr)] = 0;
-        }
-        return grado(a, db - 1);
-    }
-#endif
-    for (int dr = da; dr >= db; --dr) {
-        const W lr = a[static_cast<std::size_t>(dr)];
-        if (lr == 0) continue;
-        const W factor = static_cast<W>(static_cast<W128>(lr) * inv_lead % p);
-        if (q) (*q)[static_cast<std::size_t>(dr - db)] = factor;
-        const W c = p - factor;  // -factor (factor != 0)
-        axpy(a.data() + (dr - db), b.data(), ldb, c, shoup(c, p), p);
-        a[static_cast<std::size_t>(dr)] = 0;
-    }
-    return grado(a, db - 1);
+    return resto_filas(a, da, db, inv_lead, p, q, [&](W* r, W f) {
+        const W c = p - f;  // -factor
+        axpy(r, b.data(), ldb, c, shoup(c, p), p);
+    });
 }
 
 // ---- Paso de Euclides sin inversión (fase 9) --------------------------------
@@ -1209,61 +1215,76 @@ public:
     Poly mul(const Poly& o, MulAlgo algo) const {
         require_same_field(o);
         if (is_zero() || o.is_zero()) return zero(*K_);
-        const std::size_t na = c_.size(), nb = o.c_.size();
         if (algo == MulAlgo::Auto) {
             if (this == &o && car2(*K_)) return cuadrado_car2();  // fase 9: cuadrado lineal
-            const std::size_t L = na + nb - 1;
-            const std::size_t small = std::min(na, nb);
-            const bool can_fft = fft::fft_exponent(*K_, L) >= 0;
-            // Regla original: FFT si cabe y L >= 64.  Se conserva solo para
-            // reproducir el consumo del generador aleatorio (ver abajo).
-            const bool old_fft = can_fft && L >= 64;
-            bool use_fft = can_fft && prefer_fft(*K_, small, std::max(na, nb), L);
-            // La primera transformada de un cuerpo calcula su raíz base con el
-            // RNG.  Para que la secuencia aleatoria (y por tanto factor(),
-            // Fq(p, n), etc.) sea idéntica a la original, la raíz se calcula
-            // exactamente cuando la regla original habría usado la FFT: no se
-            // adelanta (FFT nueva solo si la caché ya tiene tablas, es decir,
-            // si la raíz ya existe) ni se omite (se pide aunque no se use).
-            if (use_fft && !old_fft && K_->fft_cache_.empty()) use_fft = false;
-            // (Se construyen las tablas, que piden la raíz: así la caché deja
-            // de estar vacía y los productos siguientes pueden usar la FFT.)
-            if constexpr (detail::es_fpn_v<Field>) {
-                // Fase 7: FpN2 nunca prefiere la FFT, pero debe pedir la raíz
-                // EXACTAMENTE cuando la pediría Poly<Fp> con el mismo p (mismo
-                // generador que Fp): ver pide_raiz_como_fp.
-                use_fft = false;
-                if (K_->fft_cache_.empty() && pide_raiz_como_fp(*K_, small, std::max(na, nb), L, can_fft, old_fft))
-                    (void)fft::tables(*K_, fft::ceil_log2(L));
-            } else if (old_fft && !use_fft) {
-                (void)fft::tables(*K_, fft::ceil_log2(L));
-            }
-            // Fase 4 (nivel B): Kronecker sobre Z cuando es más rápido.  Va después
-            // de la línea anterior, así que el consumo del generador no cambia.
-            if (prefer_kronecker(*K_, small, can_fft))
-                return mul_kronecker_auto(o);
-            else if (use_fft)
-                algo = MulAlgo::FFT;
-            else if (small >= kKaratsubaCutoff)
-                algo = MulAlgo::Karatsuba;
-            else
-                algo = MulAlgo::Schoolbook;
+            const std::optional<MulAlgo> elegido = regla_auto(o);
+            if (!elegido) return mul_kronecker_auto(o);
+            algo = *elegido;
         }
         switch (algo) {
-            case MulAlgo::FFT: {
-                if (fft::fft_exponent(*K_, na + nb - 1) < 0)
-                    return mul_karatsuba(o);  // field cannot host this size
-                // Fase 7 (revisión de FpN2): convolve de Fp y Fp64 pide siempre
-                // las tablas (y la raíz, con el generador), también con
-                // longitud 1; el camino genérico de FpN2 no lo hacía con n <= 1.
-                if constexpr (detail::es_fpn_v<Field>) (void)fft::tables(*K_, fft::ceil_log2(na + nb - 1));
-                return Poly(*K_, fft::convolve(*K_, c_, o.c_));
-            }
+            case MulAlgo::FFT: return mul_fft(o);
             case MulAlgo::Karatsuba: return mul_karatsuba(o);
             case MulAlgo::Kronecker: return mul_kronecker(o);
             case MulAlgo::Schoolbook:
             default: return mul_school(o);
         }
+    }
+
+    // Algoritmo de la regla Auto para this·o (ambos no nulos); nullopt es el
+    // producto que la regla llama «Kronecker» (mul_kronecker_auto).  Pide las
+    // tablas FFT cuando las pediría la regla original (ver fft_como_original).
+    std::optional<MulAlgo> regla_auto(const Poly& o) const {
+        const std::size_t na = c_.size(), nb = o.c_.size();
+        const std::size_t small = std::min(na, nb);
+        const bool can_fft = fft::fft_exponent(*K_, na + nb - 1) >= 0;
+        const bool use_fft = fft_como_original(na, nb, can_fft);
+        // Fase 4 (nivel B): Kronecker sobre Z cuando es más rápido.  Va después
+        // de pedir las tablas, así que el consumo del generador no cambia.
+        if (prefer_kronecker(*K_, small, can_fft)) return std::nullopt;
+        if (use_fft) return MulAlgo::FFT;
+        return small >= kKaratsubaCutoff ? MulAlgo::Karatsuba : MulAlgo::Schoolbook;
+    }
+
+    // ¿Usa la regla Auto la FFT?  La primera transformada de un cuerpo calcula
+    // su raíz base con el RNG.  Para que la secuencia aleatoria (y por tanto
+    // factor(), Fq(p, n), etc.) sea idéntica a la original, la raíz se calcula
+    // exactamente cuando la regla original (FFT si cabe y L >= 64) habría
+    // usado la FFT: no se adelanta (FFT nueva solo si la caché ya tiene
+    // tablas, es decir, si la raíz ya existe) ni se omite (se piden las
+    // tablas aunque no se usen; así la caché deja de estar vacía y los
+    // productos siguientes pueden usar la FFT).
+    bool fft_como_original(std::size_t na, std::size_t nb, bool can_fft) const {
+        const std::size_t L = na + nb - 1;
+        const bool old_fft = can_fft && L >= 64;
+        bool use_fft = can_fft && prefer_fft(*K_, std::min(na, nb), std::max(na, nb), L);
+        if (use_fft && !old_fft && K_->fft_cache_.empty()) use_fft = false;
+        if constexpr (detail::es_fpn_v<Field>) {
+            pide_raiz_fpn(na, nb, can_fft, old_fft);
+            return false;
+        } else if (old_fft && !use_fft) {
+            (void)fft::tables(*K_, fft::ceil_log2(L));
+        }
+        return use_fft;
+    }
+
+    // Fase 7: FpN2 nunca prefiere la FFT, pero debe pedir la raíz EXACTAMENTE
+    // cuando la pediría Poly<Fp> con el mismo p (mismo generador que Fp): ver
+    // pide_raiz_como_fp.
+    void pide_raiz_fpn(std::size_t na, std::size_t nb, bool can_fft, bool old_fft) const {
+        const std::size_t L = na + nb - 1;
+        if (K_->fft_cache_.empty() && pide_raiz_como_fp(*K_, std::min(na, nb), std::max(na, nb), L, can_fft, old_fft))
+            (void)fft::tables(*K_, fft::ceil_log2(L));
+    }
+
+    // Producto por FFT (MulAlgo::FFT); Karatsuba si el cuerpo no admite el tamaño.
+    Poly mul_fft(const Poly& o) const {
+        const std::size_t L = c_.size() + o.c_.size() - 1;
+        if (fft::fft_exponent(*K_, L) < 0) return mul_karatsuba(o);
+        // Fase 7 (revisión de FpN2): convolve de Fp y Fp64 pide siempre las
+        // tablas (y la raíz, con el generador), también con longitud 1; el
+        // camino genérico de FpN2 no lo hacía con n <= 1.
+        if constexpr (detail::es_fpn_v<Field>) (void)fft::tables(*K_, fft::ceil_log2(L));
+        return Poly(*K_, fft::convolve(*K_, c_, o.c_));
     }
 
     // Fase 7: ¿es Field un cuerpo con representación propia de un Fq64 de
@@ -1341,22 +1362,7 @@ public:
     {
         const std::size_t na = c_.size();
         if constexpr (std::is_same_v<Field, Fp64>) {
-            if (K_->acc64_cabe(na)) {
-                std::vector<std::uint64_t> acc(2 * na - 1, 0);
-                const bool dos = K_->modulus64() == 2;
-                for (std::size_t i = 0; i < na; ++i) {
-                    const std::uint64_t ci = c_[i];
-                    if (ci == 0) continue;
-                    acc[2 * i] += ci * ci;
-                    if (dos) continue;
-                    const std::uint64_t d = 2 * ci;
-                    std::uint64_t* fila = acc.data() + i;
-                    for (std::size_t j = i + 1; j < na; ++j) fila[j] += d * c_[j];
-                }
-                std::vector<Elem> r(acc.size());
-                for (std::size_t k = 0; k < acc.size(); ++k) r[k] = K_->reduce64(acc[k]);
-                return Poly(*K_, std::move(r));
-            }
+            if (K_->acc64_cabe(na)) return cuadrado_escolar64();
         }
         std::vector<typename Field::Acc> acc(2 * na - 1);
         for (auto& s : acc) K_->acc_clear(s);
@@ -1376,6 +1382,30 @@ public:
         return Poly(*K_, std::move(r));
     }
 
+    // cuadrado_escolar de Fp64 con acumuladores de 64 bits (acc64_cabe(na)).
+    Poly cuadrado_escolar64() const {
+        const std::size_t na = c_.size();
+        std::vector<std::uint64_t> acc(2 * na - 1, 0);
+        const bool dos = K_->modulus64() == 2;
+        for (std::size_t i = 0; i < na; ++i) {
+            const std::uint64_t ci = c_[i];
+            if (ci == 0) continue;
+            acc[2 * i] += ci * ci;
+            if (dos) continue;
+            const std::uint64_t d = 2 * ci;
+            std::uint64_t* fila = acc.data() + i;
+            for (std::size_t j = i + 1; j < na; ++j) fila[j] += d * c_[j];
+        }
+        return reduce64(acc);
+    }
+
+    // Los acumuladores de 64 bits de Fp64, reducidos.
+    Poly reduce64(const std::vector<std::uint64_t>& acc) const {
+        std::vector<Elem> r(acc.size());
+        for (std::size_t k = 0; k < acc.size(); ++k) r[k] = K_->reduce64(acc[k]);
+        return Poly(*K_, std::move(r));
+    }
+
     Poly mul_school(const Poly& o) const {
         require_same_field(o);
         if (is_zero() || o.is_zero()) return zero(*K_);
@@ -1391,40 +1421,51 @@ public:
             // sumo min(na, nb) productos <= (p-1)^2; Fp64::acc64_cabe comprueba
             // que esa suma cabe en una palabra.  Mismo valor exacto que con el
             // acumulador de 128 bits, luego el mismo resultado.
-            const std::size_t na = c_.size(), nb = o.c_.size();
-            if (K_->acc64_cabe(std::min(na, nb))) {
-                std::vector<std::uint64_t> acc(na + nb - 1, 0);
-                for (std::size_t i = 0; i < na; ++i) {
-                    const std::uint64_t ci = c_[i];
-                    if (ci == 0) continue;
-                    std::uint64_t* fila = acc.data() + i;
-                    for (std::size_t j = 0; j < nb; ++j) fila[j] += ci * o.c_[j];
-                }
-                std::vector<Elem> r(acc.size());
-                for (std::size_t k = 0; k < acc.size(); ++k) r[k] = K_->reduce64(acc[k]);
-                return Poly(*K_, std::move(r));
+            if (K_->acc64_cabe(std::min(c_.size(), o.c_.size()))) return mul_school64(o);
+        }
+        if constexpr (LazyAccumulation<Field>)
+            return mul_school_perezoso(o);
+        else
+            return mul_school_generico(o);
+    }
+
+    // mul_school de Fp64 con acumuladores de 64 bits.
+    Poly mul_school64(const Poly& o) const {
+        const std::size_t na = c_.size(), nb = o.c_.size();
+        std::vector<std::uint64_t> acc(na + nb - 1, 0);
+        for (std::size_t i = 0; i < na; ++i) {
+            const std::uint64_t ci = c_[i];
+            if (ci == 0) continue;
+            std::uint64_t* fila = acc.data() + i;
+            for (std::size_t j = 0; j < nb; ++j) fila[j] += ci * o.c_[j];
+        }
+        return reduce64(acc);
+    }
+
+    // Mismo doble bucle, con reducción perezosa: cada coeficiente del producto
+    // acumula sus productos c_i·o_j sin reducir y se reduce una sola vez al
+    // final (ganchos opcionales del cuerpo, field.hpp).
+    Poly mul_school_perezoso(const Poly& o) const
+        requires LazyAccumulation<Field>
+    {
+        const std::size_t L = c_.size() + o.c_.size() - 1;
+        std::vector<typename Field::Acc> acc(L);
+        for (auto& s : acc) K_->acc_clear(s);
+        detail::con_acc_fma(*K_, [&](auto fma) {
+            for (std::size_t i = 0; i < c_.size(); ++i) {
+                if (K_->is_zero(c_[i])) continue;
+                for (std::size_t j = 0; j < o.c_.size(); ++j) fma(acc[i + j], c_[i], o.c_[j]);
             }
-        }
-        if constexpr (LazyAccumulation<Field>) {
-            // Mismo doble bucle, con reducción perezosa: cada coeficiente del
-            // producto acumula sus productos c_i·o_j sin reducir y se reduce
-            // una sola vez al final (ganchos opcionales del cuerpo, field.hpp).
-            const std::size_t L = c_.size() + o.c_.size() - 1;
-            std::vector<typename Field::Acc> acc(L);
-            for (auto& s : acc) K_->acc_clear(s);
-            detail::con_acc_fma(*K_, [&](auto fma) {
-                for (std::size_t i = 0; i < c_.size(); ++i) {
-                    if (K_->is_zero(c_[i])) continue;
-                    for (std::size_t j = 0; j < o.c_.size(); ++j) fma(acc[i + j], c_[i], o.c_[j]);
-                }
-            });
-            std::vector<Elem> r;
-            r.reserve(L);
-            for (auto& s : acc) r.push_back(K_->acc_reduce(s));
-            return Poly(*K_, std::move(r));
-        }
-        // (Cuerpos sin acumulación perezosa: ninguno de la librería.  Aquí no
-        // se aprovecha la simetría del cuadrado: no hay cuerpo con que probarlo.)
+        });
+        std::vector<Elem> r;
+        r.reserve(L);
+        for (auto& s : acc) r.push_back(K_->acc_reduce(s));
+        return Poly(*K_, std::move(r));
+    }
+
+    // Cuerpos sin acumulación perezosa: ninguno de la librería.  Aquí no se
+    // aprovecha la simetría del cuadrado: no hay cuerpo con que probarlo.
+    Poly mul_school_generico(const Poly& o) const {
         std::vector<Elem> r(c_.size() + o.c_.size() - 1, K_->zero());
         for (std::size_t i = 0; i < c_.size(); ++i) {
             if (K_->is_zero(c_[i])) continue;
@@ -2124,6 +2165,13 @@ public:
     static bool ext_en_sitio_conviene(const Field& K, std::size_t na, std::size_t nb) {
         return param_euclides(K).exacto_en_sitio || na + nb <= sin_inv_ext_max(K);
     }
+    // Coeficientes de un paso exacto en sitio: R0 <- e·R0 + (c0 + c1·x)·R1, con
+    // e = l2 en el paso sin inversión (sin) y e = 1 en el paso con ella.
+    struct PasoEnSitio {
+        Elem l2{}, c0{}, c1{};
+        bool sin = false;
+    };
+
     static ExtGcd ext_en_sitio(const Field& K, std::vector<Elem> R0, int d0, std::vector<Elem> R1, int d1,
                                std::vector<Elem> X0, std::vector<Elem> X1, std::vector<Elem> Y0, std::vector<Elem> Y1)
         requires LazyAccumulation<Field>
@@ -2132,67 +2180,18 @@ public:
         const std::size_t sin_inv = sin_inv_ext_max(K);
         typename Field::Acc s;
         std::vector<Elem> T;  // vector de trabajo: su memoria rota con la de los cofactores
-        // (x0, x1) <- (x1, e·x0 + c0·x1 + c1·x·x1), con e = *l2 o 1 si l2 es nulo.
-        auto cofactor = [&](std::vector<Elem>& x0, std::vector<Elem>& x1, const Elem* l2, const Elem& c0, const Elem& c1) {
-            const std::size_t n0 = x0.size(), n1 = x1.size();
-            const std::size_t n = std::max(n0, n1 == 0 ? std::size_t(0) : n1 + 1);
-            T.resize(n);
-            detail::con_acc_fma(K, [&](auto fma) {
-                for (std::size_t j = 0; j < n; ++j) {
-                    if (l2 == nullptr && j < n0) {
-                        K.acc_set(s, x0[j]);
-                    } else {
-                        K.acc_clear(s);
-                        if (j < n0) fma(s, *l2, x0[j]);
-                    }
-                    if (j < n1) fma(s, c0, x1[j]);
-                    if (j >= 1 && j - 1 < n1) fma(s, c1, x1[j - 1]);
-                    T[j] = K.acc_reduce(s);
-                }
-            });
-            while (!T.empty() && K.is_zero(T.back())) T.pop_back();
-            x0.swap(x1);
-            x1.swap(T);  // T se queda con la memoria del x0 antiguo
-        };
         while (d1 >= 0) {
             const std::size_t m = static_cast<std::size_t>(d1);
             const bool sin = m >= 1 && m + X1.size() + Y1.size() <= sin_inv;
             if (d0 == d1 + 1 && (par.exacto_en_sitio || sin)) {
-                Elem l2{}, c0{}, c1{};
-                if (sin) {
-                    l2 = K.mul(R1[m], R1[m]);
-                    c1 = K.neg(K.mul(R1[m], R0[m + 1]));
-                    c0 = K.sub(K.mul(R0[m + 1], R1[m - 1]), K.mul(R1[m], R0[m]));
-                    detail::con_acc_fma(K, [&](auto fma) {
-                        for (std::size_t j = m; j-- > 0;) {
-                            K.acc_clear(s);
-                            fma(s, l2, R0[j]);
-                            if (j > 0) fma(s, c1, R1[j - 1]);
-                            fma(s, c0, R1[j]);
-                            R0[j] = K.acc_reduce(s);
-                        }
-                    });
-                } else if (m >= 1) {
-                    const Elem inv = K.inv(R1[m]);
-                    c1 = K.neg(K.mul(R0[m + 1], inv));
-                    c0 = K.neg(K.mul(K.add(R0[m], K.mul(c1, R1[m - 1])), inv));
-                    detail::con_acc_fma(K, [&](auto fma) {
-                        for (std::size_t j = m; j-- > 0;) {
-                            K.acc_set(s, R0[j]);
-                            if (j > 0) fma(s, c1, R1[j - 1]);
-                            fma(s, c0, R1[j]);
-                            R0[j] = K.acc_reduce(s);
-                        }
-                    });
-                }
-                // (Con m = 0 el divisor es una constante y el resto es nulo.)
+                const PasoEnSitio P = sin ? paso_sin_inv(K, R0, R1, m, s) : paso_con_inv(K, R0, R1, m, s);
                 // Nuevo grado del resto (los coeficientes de grado >= d1 de R0
                 // ya no se leen: el grado se lleva aparte).
                 int d = d1 - 1;
                 while (d >= 0 && K.is_zero(R0[static_cast<std::size_t>(d)])) --d;
                 if (d >= 0) {
-                    cofactor(X0, X1, sin ? &l2 : nullptr, c0, c1);
-                    cofactor(Y0, Y1, sin ? &l2 : nullptr, c0, c1);
+                    cofactor_en_sitio(K, X0, X1, T, s, P);
+                    cofactor_en_sitio(K, Y0, Y1, T, s, P);
                 } else {
                     // Último paso: los cofactores del resto nulo no se usan (el
                     // original los calcula y los descarta); basta con rotar.
@@ -2203,20 +2202,7 @@ public:
                 d0 = d1;
                 d1 = d;
             } else {
-                // Otro cociente (o d0 < d1, o un cuerpo sin paso exacto en
-                // sitio): el paso de siempre, con polinomios.
-                const Poly PA(K, std::vector<Elem>(R0.begin(), R0.begin() + (d0 + 1)));
-                const Poly PB(K, std::vector<Elem>(R1.begin(), R1.begin() + (d1 + 1)));
-                auto [q, r] = PA.divmod(PB);
-                R0 = std::move(R1);
-                d0 = d1;
-                R1 = std::move(r.c_);
-                d1 = static_cast<int>(R1.size()) - 1;
-                for (auto [x0, x1] : {std::pair{&X0, &X1}, std::pair{&Y0, &Y1}}) {
-                    Poly t = Poly(K, std::move(*x0)) - q * Poly(K, *x1);
-                    *x0 = std::move(*x1);
-                    *x1 = std::move(t.c_);
-                }
+                paso_polinomios(K, R0, d0, R1, d1, X0, X1, Y0, Y1);
             }
         }
         if (d0 < 0) return {zero(K), zero(K), zero(K)};
@@ -2224,6 +2210,97 @@ public:
         const Elem inv = K.inv(R0.back());
         return {Poly(K, std::move(R0)).scalar_mul(inv), Poly(K, std::move(X0)).scalar_mul(inv),
                 Poly(K, std::move(Y0)).scalar_mul(inv)};
+    }
+
+    // Paso sin inversión (m >= 1): R0 <- l2·R0 + (c0 + c1·x)·R1 en los grados < m.
+    static PasoEnSitio paso_sin_inv(const Field& K, std::vector<Elem>& R0, const std::vector<Elem>& R1,
+                                    std::size_t m, typename Field::Acc& s)
+        requires LazyAccumulation<Field>
+    {
+        PasoEnSitio P;
+        P.sin = true;
+        P.l2 = K.mul(R1[m], R1[m]);
+        P.c1 = K.neg(K.mul(R1[m], R0[m + 1]));
+        P.c0 = K.sub(K.mul(R0[m + 1], R1[m - 1]), K.mul(R1[m], R0[m]));
+        detail::con_acc_fma(K, [&](auto fma) {
+            for (std::size_t j = m; j-- > 0;) {
+                K.acc_clear(s);
+                fma(s, P.l2, R0[j]);
+                if (j > 0) fma(s, P.c1, R1[j - 1]);
+                fma(s, P.c0, R1[j]);
+                R0[j] = K.acc_reduce(s);
+            }
+        });
+        return P;
+    }
+
+    // Paso exacto con inversión: R0 <- R0 + (c0 + c1·x)·R1 en los grados < m.
+    // Con m = 0 el divisor es una constante y el resto es nulo: nada que hacer.
+    static PasoEnSitio paso_con_inv(const Field& K, std::vector<Elem>& R0, const std::vector<Elem>& R1,
+                                    std::size_t m, typename Field::Acc& s)
+        requires LazyAccumulation<Field>
+    {
+        PasoEnSitio P;
+        if (m == 0) return P;
+        const Elem inv = K.inv(R1[m]);
+        P.c1 = K.neg(K.mul(R0[m + 1], inv));
+        P.c0 = K.neg(K.mul(K.add(R0[m], K.mul(P.c1, R1[m - 1])), inv));
+        detail::con_acc_fma(K, [&](auto fma) {
+            for (std::size_t j = m; j-- > 0;) {
+                K.acc_set(s, R0[j]);
+                if (j > 0) fma(s, P.c1, R1[j - 1]);
+                fma(s, P.c0, R1[j]);
+                R0[j] = K.acc_reduce(s);
+            }
+        });
+        return P;
+    }
+
+    // (x0, x1) <- (x1, e·x0 + c0·x1 + c1·x·x1), con e = l2 en el paso sin
+    // inversión y e = 1 en el otro.  T es el vector de trabajo: se queda con la
+    // memoria del x0 antiguo.
+    static void cofactor_en_sitio(const Field& K, std::vector<Elem>& x0, std::vector<Elem>& x1,
+                                  std::vector<Elem>& T, typename Field::Acc& s, const PasoEnSitio& P)
+        requires LazyAccumulation<Field>
+    {
+        const std::size_t n0 = x0.size(), n1 = x1.size();
+        const std::size_t n = std::max(n0, n1 == 0 ? std::size_t(0) : n1 + 1);
+        T.resize(n);
+        detail::con_acc_fma(K, [&](auto fma) {
+            for (std::size_t j = 0; j < n; ++j) {
+                if (!P.sin && j < n0) {
+                    K.acc_set(s, x0[j]);
+                } else {
+                    K.acc_clear(s);
+                    if (j < n0) fma(s, P.l2, x0[j]);
+                }
+                if (j < n1) fma(s, P.c0, x1[j]);
+                if (j >= 1 && j - 1 < n1) fma(s, P.c1, x1[j - 1]);
+                T[j] = K.acc_reduce(s);
+            }
+        });
+        while (!T.empty() && K.is_zero(T.back())) T.pop_back();
+        x0.swap(x1);
+        x1.swap(T);
+    }
+
+    // Otro cociente (o d0 < d1, o un cuerpo sin paso exacto en sitio): el paso
+    // de siempre, con polinomios.
+    static void paso_polinomios(const Field& K, std::vector<Elem>& R0, int& d0, std::vector<Elem>& R1, int& d1,
+                                std::vector<Elem>& X0, std::vector<Elem>& X1, std::vector<Elem>& Y0,
+                                std::vector<Elem>& Y1) {
+        const Poly PA(K, std::vector<Elem>(R0.begin(), R0.begin() + (d0 + 1)));
+        const Poly PB(K, std::vector<Elem>(R1.begin(), R1.begin() + (d1 + 1)));
+        auto [q, r] = PA.divmod(PB);
+        R0 = std::move(R1);
+        d0 = d1;
+        R1 = std::move(r.c_);
+        d1 = static_cast<int>(R1.size()) - 1;
+        for (auto [x0, x1] : {std::pair{&X0, &X1}, std::pair{&Y0, &Y1}}) {
+            Poly t = Poly(K, std::move(*x0)) - q * Poly(K, *x1);
+            *x0 = std::move(*x1);
+            *x1 = std::move(t.c_);
+        }
     }
 
     // Algoritmo de Euclides extendido clásico (el original).  En Fp64, desde
@@ -4236,29 +4313,31 @@ private:
         if (is_zero() || o.is_zero()) return zero(*K_);
         const std::size_t na = c_.size(), nb = o.c_.size();
         const std::size_t L = na + nb - 1, small = std::min(na, nb);
-        if constexpr (fft::NativeWordField<Field>) {
-            // Fase 7 (Fp64, propuesta 3d): la NTT está disponible aunque la caché
-            // esté vacía, con las tablas de fft::tablas_sin_rng (raíz
-            // determinista; el producto no depende de la raíz).
-            const bool can = fft::fft_exponent(*K_, L) >= 0;
-            if (prefer_kronecker(*K_, small, can)) return mul_kronecker_auto(o);
-            if (can && prefer_fft(*K_, small, std::max(na, nb), L)) {
-                const unsigned long k = fft::ceil_log2(L);
-                const auto tp = fft::tablas_sin_rng(*K_, k);
-                return Poly(*K_, fft::detail::convolve_word(*tp, c_, o.c_, std::size_t(1) << k, L));
-            }
-            if (small >= kKaratsubaCutoff) return mul_karatsuba(o);
-            return mul_school(o);
-        }
-        // Sin tablas en la caché la FFT no se puede usar aquí: para elegir entre
+        // Fase 7 (Fp64, propuesta 3d): la NTT está disponible aunque la caché
+        // esté vacía, con las tablas de fft::tablas_sin_rng (raíz determinista;
+        // el producto no depende de la raíz).  En los demás cuerpos, sin
+        // tablas en la caché la FFT no se puede usar aquí: para elegir entre
         // Kronecker y Karatsuba se razona como si el cuerpo no tuviera FFT
         // (fase 5: con la NTT disponible prefer_kronecker ya no elige Kronecker).
-        const bool can_fft = !K_->fft_cache_.empty() && fft::fft_exponent(*K_, L) >= 0;
+        constexpr bool kSinRng = fft::NativeWordField<Field>;
+        const bool can_fft = (kSinRng || !K_->fft_cache_.empty()) && fft::fft_exponent(*K_, L) >= 0;
         if (prefer_kronecker(*K_, small, can_fft)) return mul_kronecker_auto(o);
-        const bool use_fft = can_fft && prefer_fft(*K_, small, std::max(na, nb), L);
-        if (use_fft) return Poly(*K_, fft::convolve(*K_, c_, o.c_));
+        if (can_fft && prefer_fft(*K_, small, std::max(na, nb), L)) return mul_fft_sin_rng(o);
         if (small >= kKaratsubaCutoff) return mul_karatsuba(o);
         return mul_school(o);
+    }
+
+    // Producto por FFT sin consumir el generador: en Fp64 con las tablas de
+    // raíz determinista; en el resto, con las de la caché (que ya existen).
+    Poly mul_fft_sin_rng(const Poly& o) const {
+        if constexpr (fft::NativeWordField<Field>) {
+            const std::size_t L = c_.size() + o.c_.size() - 1;
+            const unsigned long k = fft::ceil_log2(L);
+            const auto tp = fft::tablas_sin_rng(*K_, k);
+            return Poly(*K_, fft::detail::convolve_word(*tp, c_, o.c_, std::size_t(1) << k, L));
+        } else {
+            return Poly(*K_, fft::convolve(*K_, c_, o.c_));
+        }
     }
 
     // ---- Producto modular fusionado (fase 10) --------------------------------
@@ -4562,15 +4641,7 @@ private:
     static std::vector<Elem> karatsuba_rec(const Field& K, const Elem* a, std::size_t na,
                                            const Elem* b, std::size_t nb, int par_depth = 0) {
         const bool same = (a == b && na == nb);
-        if (na <= kKaratsubaCutoff || nb <= kKaratsubaCutoff) {
-            // Caso base: exactamente mul_school (se reutiliza para heredar
-            // cualquier mejora de su bucle).  La copia de las vistas cuesta
-            // O(na + nb), despreciable frente a los na·nb productos.
-            Poly pa(K, std::vector<Elem>(a, a + na));
-            if (same) return std::move(pa.mul_school(pa).c_);
-            Poly pb(K, std::vector<Elem>(b, b + nb));
-            return std::move(pa.mul_school(pb).c_);
-        }
+        if (na <= kKaratsubaCutoff || nb <= kKaratsubaCutoff) return karatsuba_base(K, a, na, b, nb, same);
 
         const std::size_t m = std::max(na, nb) / 2;
         const std::size_t naL = trimmed_len(K, a, std::min(m, na));
@@ -4580,26 +4651,13 @@ private:
 
         const bool par = par_depth > 0 && std::min(na, nb) >= par_karatsuba_min(K);
         const int child = par ? par_depth - 1 : 0;
-        auto calc_z0 = [&]() -> std::vector<Elem> {
-            if (naL > 0 && nbL > 0) return karatsuba_rec(K, a, naL, b, nbL, child);
-            return {};
-        };
-        auto calc_z2 = [&]() -> std::vector<Elem> {
-            if (naH > 0 && nbH > 0) return karatsuba_rec(K, a + m, naH, b + m, nbH, child);
-            return {};
-        };
-        auto calc_z1 = [&]() -> std::vector<Elem> {
-            std::vector<Elem> sa = (naH > 0) ? add_views(K, a, naL, a + m, naH)
-                                             : std::vector<Elem>(a, a + naL);
-            if (same) {
-                if (!sa.empty()) return karatsuba_rec(K, sa.data(), sa.size(), sa.data(), sa.size(), child);
-                return {};
-            }
-            std::vector<Elem> sb = (nbH > 0) ? add_views(K, b, nbL, b + m, nbH)
-                                             : std::vector<Elem>(b, b + nbL);
-            if (!sa.empty() && !sb.empty())
-                return karatsuba_rec(K, sa.data(), sa.size(), sb.data(), sb.size(), child);
-            return {};
+        auto calc_z0 = [&] { return producto_vistas(K, a, naL, b, nbL, child); };
+        auto calc_z2 = [&] { return producto_vistas(K, a + m, naH, b + m, nbH, child); };
+        auto calc_z1 = [&] {
+            const std::vector<Elem> sa = suma_mitades(K, a, naL, naH, m);
+            if (same) return producto_vistas(K, sa.data(), sa.size(), sa.data(), sa.size(), child);
+            const std::vector<Elem> sb = suma_mitades(K, b, nbL, nbH, m);
+            return producto_vistas(K, sa.data(), sa.size(), sb.data(), sb.size(), child);
         };
 
         std::vector<Elem> z0, z2, z1;
@@ -4614,16 +4672,46 @@ private:
             z2 = calc_z2();
             z1 = calc_z1();
         }
-        // z1 -= z0; z1 -= z2 (en sitio) y recorte.
+        return recombina(K, std::move(z0), std::move(z1), z2, m, na + nb - 1);
+    }
+
+    // Caso base de karatsuba_rec: exactamente mul_school (se reutiliza para
+    // heredar cualquier mejora de su bucle).  La copia de las vistas cuesta
+    // O(na + nb), despreciable frente a los na·nb productos.
+    static std::vector<Elem> karatsuba_base(const Field& K, const Elem* a, std::size_t na, const Elem* b,
+                                            std::size_t nb, bool same) {
+        Poly pa(K, std::vector<Elem>(a, a + na));
+        if (same) return std::move(pa.mul_school(pa).c_);
+        Poly pb(K, std::vector<Elem>(b, b + nb));
+        return std::move(pa.mul_school(pb).c_);
+    }
+
+    // Producto de dos vistas recortadas; vacío si alguna lo está.
+    static std::vector<Elem> producto_vistas(const Field& K, const Elem* x, std::size_t nx, const Elem* y,
+                                             std::size_t ny, int par_depth) {
+        if (nx == 0 || ny == 0) return {};
+        return karatsuba_rec(K, x, nx, y, ny, par_depth);
+    }
+
+    // xL + xH, con xL = x[0..nL) y xH = x[m..m+nH), recortado.
+    static std::vector<Elem> suma_mitades(const Field& K, const Elem* x, std::size_t nL, std::size_t nH,
+                                          std::size_t m) {
+        if (nH > 0) return add_views(K, x, nL, x + m, nH);
+        return std::vector<Elem>(x, x + nL);
+    }
+
+    // z0 + (z1 - z0 - z2)·x^m + z2·x^{2m}, de longitud L.  z1 se corrige en
+    // sitio y se recorta; el resultado reutiliza el vector de z0.
+    static std::vector<Elem> recombina(const Field& K, std::vector<Elem> z0, std::vector<Elem> z1,
+                                       const std::vector<Elem>& z2, std::size_t m, std::size_t L) {
         const std::size_t n1 = std::max({z1.size(), z0.size(), z2.size()});
         z1.resize(n1, K.zero());
         for (std::size_t i = 0; i < z0.size(); ++i) z1[i] = K.sub(z1[i], z0[i]);
         for (std::size_t i = 0; i < z2.size(); ++i) z1[i] = K.sub(z1[i], z2[i]);
         z1.resize(trimmed_len(K, z1.data(), z1.size()));
 
-        // Recombinación en el vector resultado (se reutiliza el de z0).
         std::vector<Elem> r = std::move(z0);
-        r.resize(na + nb - 1, K.zero());
+        r.resize(L, K.zero());
         for (std::size_t i = 0; i < z1.size(); ++i) r[m + i] = K.add(r[m + i], z1[i]);
         for (std::size_t i = 0; i < z2.size(); ++i) r[2 * m + i] = K.add(r[2 * m + i], z2[i]);
         return r;
