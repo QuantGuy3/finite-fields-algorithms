@@ -103,7 +103,10 @@ public:
         return v;
     }
     // Coeficientes c_0..c_{n-1} (en [0, p)), como los de Fq64.
-    std::vector<std::uint64_t> to_coeffs(Elem c) const { return decode(c); }
+    std::vector<std::uint64_t> to_coeffs(Elem c) const {
+        const Fq64::Elem v = decode(c);
+        return std::vector<std::uint64_t>(v.begin(), v.end());
+    }
 
     // --- constantes y coerción ----------------------------------------------
     Elem zero() const { return 0; }

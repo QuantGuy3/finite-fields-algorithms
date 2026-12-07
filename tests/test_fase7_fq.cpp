@@ -19,6 +19,7 @@
 //   4. Construcción con módulo aleatorio (FqTab(q), FqSwar(p, n)): el mismo
 //      módulo y el mismo generador que Fq64; mismas excepciones y mensajes.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using V = Fq64::Elem;
 
 namespace {
@@ -56,12 +58,6 @@ bool igual(const K& F, const Poly<K>& a, const Poly<Fq64>& b) {
     return pvec(F, a) == b.coeffs();
 }
 BigInt testigo() { return rand_below(BigInt(1) << 64); }
-
-std::vector<BigInt> big(const std::vector<long>& v) {
-    std::vector<BigInt> r;
-    for (long x : v) r.emplace_back(x);
-    return r;
-}
 
 template <class Fn>
 std::string mensaje(Fn&& fn) {

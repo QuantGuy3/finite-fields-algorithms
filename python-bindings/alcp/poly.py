@@ -218,11 +218,21 @@ class PolynomialRing(_pretty.Imprimible):
         if isinstance(x, FieldElement):
             v = K._valor(x, operando)
             return v if v is _PROMOVER else K._nat.poly([v])
-        v = K._valor(x, True)        # enteros, fracciones...; None si el tipo no vale
+        return self._desde_otro(x, operando)
+
+    def _desde_otro(self, x, operando: bool):
+        """Constante convertible al cuerpo (enteros, fracciones...) o, si no es
+        un operando, secuencia de coeficientes en orden creciente."""
+        K = self._K
+        v = K._valor(x, True)        # None si el tipo no vale como constante
         if v is not None:
             return K._nat.poly([v])
         if operando:
             return None
+        return self._desde_iterable(x)
+
+    def _desde_iterable(self, x):
+        """Coeficientes de un iterable ordenado (un conjunto no lo es)."""
         if isinstance(x, (set, frozenset)):
             raise TypeError("un conjunto no tiene orden: usa una lista o un dict "
                             "{exponente: coeficiente}")
@@ -231,7 +241,7 @@ class PolynomialRing(_pretty.Imprimible):
         except TypeError:
             raise TypeError(f"no se puede convertir un valor de tipo {type(x).__name__!r} "
                             f"en un polinomio de {self!r}") from None
-        return K._nat.poly(_valores(K, coefs))
+        return self._K._nat.poly(_valores(self._K, coefs))
 
     def _desde_polinomio(self, f: "Polynomial", operando: bool):
         S = f._R
@@ -611,25 +621,46 @@ class Polynomial(_pretty.Imprimible):
     def __call__(self, v):
         """``f(v)``: evaluación si v es convertible al cuerpo; composición si es un
         polinomio o una cadena que contiene la variable."""
-        R, K = self._R, self._R._K
         if isinstance(v, Polynomial):
-            S = v._R
-            if S._K is not K and S._K._n == 1 and S._K._p == K._p:
-                S = K[S._var]       # v sobre F_p y f sobre una extensión: se sube v
-            return S._envolver(S._nativo(self).compose(S._nativo(v)))
+            return self._componer(v)
         if isinstance(v, str):
-            g, usadas = R._analizar_cacheado(v)
-            if R._var in usadas:
-                return R._envolver(self._p.compose(g))
-            v = R._envolver(g)
-        elif isinstance(v, FieldElement) and v._K is not K and K._n == 1 and v._K._p == K._p:
-            # Polinomio sobre F_p evaluado en un elemento de una extensión L
-            # (los valores de F_p son sus índices en L).
-            L = v._K
-            return L._crear(L._nat.poly(self._p.coeffs()).evaluate(v._v))
-        return K._crear(self._p.evaluate(K._valor(v)))
+            return self._evaluar_texto(v)
+        if self._es_de_extension(v):
+            return self._evaluar_en_extension(v)
+        return self._evaluar(v)
 
     evaluate = __call__
+
+    def _componer(self, v: "Polynomial") -> "Polynomial":
+        """``f(v)`` con ``v`` polinomio (en el anillo de ``v``)."""
+        K, S = self._R._K, v._R
+        if S._K is not K and S._K._n == 1 and S._K._p == K._p:
+            S = K[S._var]       # v sobre F_p y f sobre una extensión: se sube v
+        return S._envolver(S._nativo(self).compose(S._nativo(v)))
+
+    def _evaluar_texto(self, v: str):
+        """Composición si la expresión contiene la variable; si no, evaluación."""
+        R = self._R
+        g, usadas = R._analizar_cacheado(v)
+        if R._var in usadas:
+            return R._envolver(self._p.compose(g))
+        return self._evaluar(R._envolver(g))
+
+    def _es_de_extension(self, v) -> bool:
+        """¿Es ``v`` un elemento de una extensión del cuerpo primo de ``f``?"""
+        K = self._R._K
+        return isinstance(v, FieldElement) and v._K is not K and K._n == 1 and v._K._p == K._p
+
+    def _evaluar_en_extension(self, v: FieldElement):
+        """Polinomio sobre F_p evaluado en un elemento de una extensión L
+        (los valores de F_p son sus índices en L)."""
+        L = v._K
+        return L._crear(L._nat.poly(self._p.coeffs()).evaluate(v._v))
+
+    def _evaluar(self, v):
+        """Evaluación en ``v`` convertido al cuerpo de ``f``."""
+        K = self._R._K
+        return K._crear(self._p.evaluate(K._valor(v)))
 
     def change_ring(self, field: FiniteField) -> "Polynomial":
         """El mismo polinomio sobre otro cuerpo (coeficientes convertidos uno a uno)."""

@@ -426,50 +426,70 @@ class FiniteField(_pretty.Imprimible):
         if type(x) is int:
             return x % self._p
         if isinstance(x, FieldElement):
-            L = x._K
-            if L is self or L == self:
-                return x._v
-            if operando and self._n == 1 and L._p == self._p:
-                return _PROMOVER
-            return self._desde_elemento(x, operando)
+            return self._desde_elemento_de_cuerpo(x, operando)
         if isinstance(x, str):
-            v = _CACHE_ANALIZADOR.get(self, x)
-            if v is None:
-                v = self._analizar(x)._v
-                _CACHE_ANALIZADOR.put(self, x, v)
-            return v
+            return self._desde_texto(x)
         if isinstance(x, _poly.Polynomial):
-            if operando:
-                return None
-            if x.degree > 0:
-                raise ValueError(f"solo un polinomio constante se puede convertir en un "
-                                 f"elemento de {self!r}, no {x:ascii}")
-            return self._valor(x[0])
+            return self._desde_polinomio(x, operando)
         if hasattr(type(x), "__index__"):
-            try:
-                return operator.index(x) % self._p
-            except TypeError:
-                # Tienen __index__ sin ser enteros: un array de numpy no escalar
-                # (se trata como una secuencia) o numpy.bool_ (se rechaza).
-                if not hasattr(x, "__iter__"):
-                    raise TypeError(f"no se puede convertir un valor de tipo "
-                                    f"{type(x).__name__!r} en un elemento de {self!r}") from None
-                return None if operando else self._desde_lista(list(x))
-        if isinstance(x, numbers.Rational):
-            num, den = x.numerator % self._p, x.denominator % self._p
-            if den == 0:
-                raise ZeroDivisionError(f"el denominador de {texto_entero(x.numerator)}/"
-                                        f"{texto_entero(x.denominator)} es múltiplo de p = {self._p}")
-            return num * pow(den, -1, self._p) % self._p
+            return self._desde_indice(x, operando)
         if isinstance(x, numbers.Number):
-            raise TypeError(f"no se puede convertir un valor de tipo {type(x).__name__!r} en "
-                            f"un elemento de {self!r}: usa enteros o Fraction")
+            return self._desde_numero(x)
         if isinstance(x, (list, tuple)):
             return self._desde_lista(x)
         if operando:
             return None
         raise TypeError(f"no se puede convertir un valor de tipo {type(x).__name__!r} "
                         f"en un elemento de {self!r}")
+
+    def _desde_elemento_de_cuerpo(self, x: "FieldElement", operando: bool):
+        """Elemento de este cuerpo o de otro (promoción si es un operando)."""
+        L = x._K
+        if L is self or L == self:
+            return x._v
+        if operando and self._n == 1 and L._p == self._p:
+            return _PROMOVER
+        return self._desde_elemento(x, operando)
+
+    def _desde_texto(self, x: str):
+        """Valor de la expresión ``x`` (con caché de análisis)."""
+        v = _CACHE_ANALIZADOR.get(self, x)
+        if v is None:
+            v = self._analizar(x)._v
+            _CACHE_ANALIZADOR.put(self, x, v)
+        return v
+
+    def _desde_polinomio(self, x: "_poly.Polynomial", operando: bool):
+        """Polinomio constante -> su término independiente (no es un operando)."""
+        if operando:
+            return None
+        if x.degree > 0:
+            raise ValueError(f"solo un polinomio constante se puede convertir en un "
+                             f"elemento de {self!r}, no {x:ascii}")
+        return self._valor(x[0])
+
+    def _desde_indice(self, x, operando: bool):
+        """Objeto con ``__index__`` (enteros de numpy, arrays...)."""
+        try:
+            return operator.index(x) % self._p
+        except TypeError:
+            # Tienen __index__ sin ser enteros: un array de numpy no escalar
+            # (se trata como una secuencia) o numpy.bool_ (se rechaza).
+            if not hasattr(x, "__iter__"):
+                raise TypeError(f"no se puede convertir un valor de tipo "
+                                f"{type(x).__name__!r} en un elemento de {self!r}") from None
+            return None if operando else self._desde_lista(list(x))
+
+    def _desde_numero(self, x: numbers.Number) -> int:
+        """Racional con denominador invertible módulo p; otros números se rechazan."""
+        if not isinstance(x, numbers.Rational):
+            raise TypeError(f"no se puede convertir un valor de tipo {type(x).__name__!r} en "
+                            f"un elemento de {self!r}: usa enteros o Fraction")
+        num, den = x.numerator % self._p, x.denominator % self._p
+        if den == 0:
+            raise ZeroDivisionError(f"el denominador de {texto_entero(x.numerator)}/"
+                                    f"{texto_entero(x.denominator)} es múltiplo de p = {self._p}")
+        return num * pow(den, -1, self._p) % self._p
 
     def _desde_elemento(self, x: "FieldElement", operando: bool) -> int:
         """Elemento de otro cuerpo L -> este cuerpo K (L != K)."""

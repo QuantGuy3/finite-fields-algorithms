@@ -1,0 +1,8 @@
+('hueco_corto', 'DETECTADO (56 fallos, salida 1)')
+('orden_inverso', 'DETECTADO (18 fallos, salida 1)')
+('orden_desde_atras', 'DETECTADO (14 fallos, salida 1)')
+
+Resumen:
+  hueco_corto    DETECTADO (56 fallos, salida 1)
+  orden_inverso  DETECTADO (18 fallos, salida 1)
+  orden_desde_atras DETECTADO (14 fallos, salida 1)

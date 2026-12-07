@@ -969,9 +969,17 @@ namespace detail {
 // Con elementos de F_q sobre Fp64 (vector de palabras) cada operación es
 // barata y está dominada por la reserva de memoria del vector resultado, que
 // escala mal con muchos hilos: se usa el mismo bloque que con BigInt.
+// (Fase 15: esos elementos ya no reservan memoria, pero el bloque se deja
+// igual: fft::elem_medio los reconoce con su tipo nuevo.)
+// Fase 11: con elementos baratos (FpN: una mariposa son ~35 ns) el bloque de
+// 32 creaba 16 hilos por etapa para 9 µs de trabajo cada uno, y el producto
+// con FFT de FpN<4> iba 2,2 veces más lento que el de Fp con su NTT
+// multi-limb.  Con 8192 una etapa solo se reparte si cada hilo recibe unos
+// 300 µs de trabajo.
 template <class Elem>
 inline constexpr std::size_t kParChunk =
-    (std::is_same_v<Elem, BigInt> || std::is_same_v<Elem, std::vector<std::uint64_t>>) ? 1024 : 32;
+    elem_barato<Elem> ? 8192
+                      : ((std::is_same_v<Elem, BigInt> || elem_medio<Elem>) ? 1024 : 32);
 
 template <class Field>
 void butterflies(const Field& K, typename Field::Elem* a, std::size_t n,
@@ -982,15 +990,25 @@ void butterflies(const Field& K, typename Field::Elem* a, std::size_t n,
         const std::size_t half = len >> 1;
         const Elem* tw = (len == n) ? last.data() : st.data() + (half - 1);
         // Mariposas b en [lo, hi) de esta etapa: bloque i = (b / half)·len,
-        // posición j = b % half.
+        // posición j = b % half.  Fase 11: el cociente y el resto se calculan
+        // una vez por tramo y después se avanza con incrementos (antes, una
+        // división y un módulo por mariposa, que con elementos baratos
+        // costaban más que la propia mariposa).  Mismas operaciones y mismo
+        // orden.
         auto body = [&](std::size_t lo, std::size_t hi) {
+            std::size_t j = lo % half;
+            Elem* x = a + (lo / half) * len + j;
             for (std::size_t b = lo; b < hi; ++b) {
-                const std::size_t j = b % half;
-                Elem* x = a + (b / half) * len + j;
                 Elem* y = x + half;
                 Elem v = K.mul(tw[j], *y);
                 *y = K.sub(*x, v);
                 *x = K.add(*x, v);
+                if (++j == half) {  // fin del bloque: al principio del siguiente
+                    j = 0;
+                    x += half + 1;
+                } else {
+                    ++x;
+                }
             }
         };
         par::parallel_for(n / 2, kParChunk<Elem>, body);
@@ -1070,8 +1088,48 @@ long fft_exponent(const Field& K, std::size_t result_len) {
 
 // Tamaño de transformada a partir del cual las dos transformadas directas de
 // convolve van en hilos distintos (camino en palabras / multi-limb).
-inline constexpr std::size_t kParWordMin = std::size_t(1) << 13;
+// Fase 16: kParWordMin era 2^13 desde la fase 3, calibrado con la NTT escalar
+// radix 2.  Cada std::async(std::launch::async) crea un hilo (79 µs por tarea
+// medidos en un i5-1145G7 con Windows), más de lo que tarda una transformada
+// radix 4 de 2^13 puntos, y varias veces lo que tarda la AVX2: con 2^13
+// puntos el producto con hilos era 2,6x MÁS LENTO que con uno solo en el
+// camino AVX2 (131 frente a 51 µs) y 1,3x en el radix 4 (272 frente a 208).
+// Barrido de 2^12 a 2^20 (bench/calibra_hilos.cpp, 4 núcleos, mínimo de 9
+// repeticiones), con hilos frente a ALCP_THREADS=1.  Dos tandas
+// (bench/results/fase16/calibra_hilos.txt): la primera con el portátil en
+// reposo (2 pasadas) y la segunda (5 pasadas) tras unos 40 minutos de carga,
+// con los mismos tiempos de un hilo pero los de dos hilos un 20-30 % peores:
+//   * radix 4 (p = 29·2^57 + 1): 0,70-0,76x a 2^13, 0,81-0,91x a 2^14,
+//     0,92-1,04x a 2^15; desde 2^16, 1,20-1,39x en reposo, y en caliente
+//     0,92x a 2^16, 0,97x a 2^17 y 1,08-1,18x desde 2^18.  El umbral pasa a
+//     2^16 (el cruce en reposo; en caliente pierde un 3-8 % en 2^16 y 2^17);
+//   * AVX2 (kParWord32Min, p = 998244353): 0,39x a 2^13, 0,57-0,66x a 2^14,
+//     0,73-0,81x a 2^15, 0,78-0,85x a 2^16, 0,99-1,04x a 2^17 y 1,08-1,17x
+//     a 2^18 y 2^19 en las dos tandas: 2^18.
+// Con más núcleos o hilos más baratos el cruce puede bajar algo; quedarse
+// corto cuesta como mucho ese 1,2x en productos enormes, y pasarse costaba
+// 2-3x en los de grado 2000-8000 (docs/optimizacion/investigacion-fase16.md).
+// Recalibrado en el Zen 3 de referencia (Ryzen 7 7730U, 8 núcleos y 16 hilos,
+// en batería, mínimo de tres pasadas alternadas; bench/results/fase16/
+// calibra_hilos_zen3.txt), mismo cociente:
+//   * radix 4: 0,68x a 2^13, 1,01x a 2^14, 1,17x a 2^15 y 1,37x desde 2^16;
+//   * AVX2: 0,73x a 2^15, 0,92x a 2^16, 1,13x a 2^17 y 1,22-1,27x a 2^18-2^19.
+// Quedan los cruces del Zen 3: kParWordMin = 2^15 y kParWord32Min = 2^17 (en el
+// i5 eso pierde un 3-8 % en esos dos tamaños).
+// El resultado no depende del número de hilos.
+#ifdef ALCP_PAR_WORD_MIN  // solo para calibrar (bench/calibra_hilos.cpp)
+inline constexpr std::size_t kParWordMin = ALCP_PAR_WORD_MIN;
+inline constexpr std::size_t kParWord32Min = ALCP_PAR_WORD_MIN;
+#else
+inline constexpr std::size_t kParWordMin = std::size_t(1) << 15;
+inline constexpr std::size_t kParWord32Min = std::size_t(1) << 17;
+#endif
 inline constexpr std::size_t kParLimbMin = std::size_t(1) << 9;
+// Fase 11: tamaño de transformada desde el que las dos transformadas directas
+// de un cuerpo de elementos baratos (FpN) van en paralelo: con 4096 puntos una
+// transformada son ~25 000 mariposas (cerca de 1 ms), muy por encima de lo que
+// cuesta crear el hilo.
+inline constexpr std::size_t kParBaratoMin = std::size_t(1) << 12;
 
 namespace detail {
 
@@ -1099,7 +1157,7 @@ std::vector<Elem> convolve_word(const FFTTables<Elem>& t, const std::vector<Elem
         } else {
             std::vector<u32> wb(n, 0);
             for (std::size_t i = 0; i < B.size(); ++i) wb[i] = static_cast<u32>(word::to_word(B[i]));
-            if (n >= kParWordMin && par::max_threads() > 1) {
+            if (n >= kParWord32Min && par::max_threads() > 1) {
                 auto fb = std::async(std::launch::async, [&] { word::avx2::dif(T, wb.data(), n); });
                 word::avx2::dif(T, wa.data(), n);
                 fb.get();
@@ -1251,13 +1309,13 @@ std::vector<typename Field::Elem> convolve(const Field& K,
         fa.reserve(n);
         fa.assign(A.begin(), A.end());
         fa.resize(n, K.zero());
-        transform(K, fa, false);
 
         const std::size_t chunk = 2 * detail::kParChunk<Elem>;
         if (&A == &B) {
             // Cuadrado (a*a, frecuente en pow_mod y Ben-Or): la transformada
             // directa de B sería idéntica a la de A, así que se reutiliza.  Es
             // evitar trabajo redundante idéntico: mismo algoritmo, mismo resultado.
+            transform(K, fa, false);
             par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
                 for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fa[i]);
             });
@@ -1266,7 +1324,20 @@ std::vector<typename Field::Elem> convolve(const Field& K,
             fb.reserve(n);
             fb.assign(B.begin(), B.end());
             fb.resize(n, K.zero());
-            transform(K, fb, false);
+            // Fase 11: con elementos baratos (FpN) las dos transformadas
+            // directas van en hilos distintos, como en la NTT multi-limb de
+            // Fp.  Las tablas se piden antes, en este hilo y en el mismo punto
+            // en que las pediría la primera transformada (mismo consumo del
+            // generador): después los dos hilos solo las leen.
+            if (elem_barato<Elem> && n >= kParBaratoMin && par::max_threads() > 1) {
+                (void)tables(K, k);
+                auto hilo = std::async(std::launch::async, [&] { transform(K, fb, false); });
+                transform(K, fa, false);
+                hilo.get();
+            } else {
+                transform(K, fa, false);
+                transform(K, fb, false);
+            }
             par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
                 for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fb[i]);
             });

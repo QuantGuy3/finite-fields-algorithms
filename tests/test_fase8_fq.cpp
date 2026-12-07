@@ -16,6 +16,7 @@
 //      compilar este mismo programa contra las cabeceras de 04c1909 y
 //      comparar (debe salir la misma huella).
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <array>
@@ -26,6 +27,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using V = Fq64::Elem;
 
 namespace {
@@ -52,12 +54,6 @@ std::vector<V> pvec(const K& F, const Poly<K>& p) {
     return r;
 }
 BigInt testigo() { return rand_below(BigInt(1) << 64); }
-
-std::vector<BigInt> big(const std::vector<long>& v) {
-    std::vector<BigInt> r;
-    for (long x : v) r.emplace_back(x);
-    return r;
-}
 
 // Polinomio aleatorio con na coeficientes y el principal no nulo, en Fq64.
 std::vector<V> aleatorio(const Fq64& R, std::size_t na) {

@@ -214,12 +214,7 @@ public:
     // a^k para cualquier entero k (negativo -> inverso primero; 0^k con k < 0
     // lanza alcp::division_by_zero), por cuadrados y productos sucesivos.
     Elem pow(const Elem& a, const BigInt& k) const {
-        if (sgn(k) < 0) {
-            if (a == 0) throw division_by_zero("0 is not invertible in F_p");
-            const BigInt mk = -k;
-            return pow_nonneg(inv(a), mk.get_mpz_t());
-        }
-        return pow_nonneg(a, k.get_mpz_t());
+        return detail::pow_entero(*this, a, k, &Fp64::pow_nonneg);
     }
 
     // --- acumulación perezosa (ganchos opcionales, ver field.hpp) -----------

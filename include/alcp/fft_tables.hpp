@@ -23,6 +23,8 @@
 // base que guarda Fq) sin duplicar las tablas.
 #pragma once
 
+#include "vec_corto.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -30,6 +32,26 @@
 #include <vector>
 
 namespace alcp {
+
+namespace fft {
+// Fase 11: ¿son las operaciones con un elemento de tipo Elem tan baratas
+// (decenas de nanosegundos, sin reservar memoria) que repartir pocas mariposas
+// entre hilos cuesta más que hacerlas?  Lo declara cada cuerpo especializando
+// la variable (fpn.hpp lo hace para los elementos de FpN); fft.hpp lo usa para
+// el tamaño mínimo de bloque por hilo de la transformada genérica.  No cambia
+// ningún resultado: el reparto entre hilos no afecta a los valores.
+template <class Elem>
+inline constexpr bool elem_barato = false;
+// ¿Es Elem un elemento de F_q sobre Fp64 (un vector de palabras)?  Son los que
+// llevan el bloque mediano en las etapas paralelas de la FFT genérica
+// (kParChunk en fft.hpp).  Fase 15: también con su tipo nuevo, VecCorto.
+template <class Elem>
+inline constexpr bool elem_medio = false;
+template <>
+inline constexpr bool elem_medio<std::vector<std::uint64_t>> = true;
+template <std::size_t C>
+inline constexpr bool elem_medio<VecCorto<std::uint64_t, C>> = true;
+}  // namespace fft
 
 // Copia en palabras de máquina de los MISMOS twiddles, para F_p con p < 2^62
 // (ver fft.hpp, «NTT en palabras de máquina»).  p == 0 significa «no

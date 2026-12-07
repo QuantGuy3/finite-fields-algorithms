@@ -26,6 +26,7 @@
 //      fichero con -DALCP_HUELLAS (solo esta sección, que imprime las huellas)
 //      contra las cabeceras de 04c1909.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdint>
@@ -35,6 +36,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using P = Poly<Fp64>;
 
 namespace {
@@ -43,15 +45,6 @@ namespace {
 P aleatorio(const Fp64& K, int d, bool maximo) {
     if (!maximo) return P::random(K, d);
     return P(K, std::vector<std::uint64_t>(static_cast<std::size_t>(d) + 1, K.modulus64() - 1));
-}
-
-// g(h) mod m por Horner con el producto y la división escolares.
-P compone_ref(const P& g, const P& h, const P& m) {
-    const Fp64& K = m.field();
-    P acc = P::zero(K);
-    const auto c = g.coeffs();
-    for (std::size_t i = c.size(); i-- > 0;) acc = acc.mul_school(h).divmod_school(m).second + P::constant(K, c[i]);
-    return acc.divmod_school(m).second;
 }
 
 // a^k mod m por cuadrados con el producto y la división escolares.

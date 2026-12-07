@@ -36,8 +36,8 @@ bool envoltura(const Fp64& K, std::size_t l1, std::size_t l2, std::uint64_t v) {
     const std::size_t n = std::size_t(1) << k;
     if (n >= L) return false;  // el caso debe envolver
     const auto& t = fft::tables(K, k);
-    std::vector<std::uint64_t> out;
-    hgcdw::fma2(out, hgcdw::directa(t, x1, n, p), hgcdw::directa(t, y1, n, p), hgcdw::directa(t, x2, n, p),
+    medio::Esp out;  // fase 16: espectro (64 bits, o 32 con AVX2 y p < 2^30)
+    hgcdw::fma2(t, out, hgcdw::directa(t, x1, n, p), hgcdw::directa(t, y1, n, p), hgcdw::directa(t, x2, n, p),
                 hgcdw::directa(t, y2, n, p), p);
     const V r = hgcdw::final_(t, out, x1, y1, x2, y2, p);
     const P ref = P(K, x1).mul_school(P(K, y1)) + P(K, x2).mul_school(P(K, y2));

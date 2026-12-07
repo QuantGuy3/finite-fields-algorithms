@@ -51,8 +51,13 @@
 // generador aleatorio: la API Python no cambia, solo la velocidad.
 // Fase 7 (propuesta 3): Fp tiene un tercer backend, FpN2 (alcp/fpn.hpp, dos
 // palabras de máquina), que Fp(p) elige con backend="auto" para
-// 2^62 <= p < 2^128 (propiedad backend = 'u128').  Fq no lo usa: sus
-// extensiones con p >= 2^62 siguen en GMP (FqT<FpN2> no está implementado).
+// 2^62 <= p < 2^128 (propiedad backend = 'u128').  (Hasta la fase 14 Fq no
+// lo usaba: sus extensiones con p >= 2^62 iban por GMP.)
+// Fase 11: dos backends más, FpN<3> y FpN<4> (tres y cuatro palabras), que
+// Fp(p) elige con backend="auto" para 2^128 <= p < 2^192 (backend = 'u192') y
+// 2^192 <= p < 2^256 (backend = 'u256').  Por encima sigue GMP.
+// Fase 14: Fq usa los mismos tres cuerpos base para p >= 2^62 (FqN2, FqN3 y
+// FqN4, es decir, FqT<FpN<N>>), con los mismos valores de `backend`.
 // Fase 7 (propuesta 7): con backend 'u64', Fq elige además FqTab (q <= 2^16,
 // tablas de logaritmos) o FqSwar (p pequeño, huecos de 16 bits) cuando caben;
 // son el mismo cuerpo que Fq64 con el mismo módulo y dan exactamente lo mismo
@@ -81,9 +86,15 @@ namespace py = pybind11;
 using alcp::BigInt;
 using alcp::Fp;
 using alcp::Fp64;
+using alcp::FpN;
 using alcp::FpN2;
+using alcp::FpN3;
+using alcp::FpN4;
 using alcp::Fq;
 using alcp::Fq64;
+using alcp::FqN2;
+using alcp::FqN3;
+using alcp::FqN4;
 using alcp::FqSwar;
 using alcp::FqTab;
 
@@ -371,9 +382,10 @@ inline bool backend_gmp(const std::string& b) {
 
 struct FpW {
     // Alternativas: 0 = GMP, 1 = 64 bits (p < 2^62), 2 = dos palabras (fase 7,
-    // 2^62 <= p < 2^128).
-    using Var = std::variant<Fp, Fp64, FpN2>;
-    using PolyVar = std::variant<alcp::Poly<Fp>, alcp::Poly<Fp64>, alcp::Poly<FpN2>>;
+    // 2^62 <= p < 2^128), 3 y 4 = tres y cuatro palabras (fase 11, p de 129 a
+    // 192 bits y de 193 a 256).
+    using Var = std::variant<Fp, Fp64, FpN2, FpN3, FpN4>;
+    using PolyVar = std::variant<alcp::Poly<Fp>, alcp::Poly<Fp64>, alcp::Poly<FpN2>, alcp::Poly<FpN3>, alcp::Poly<FpN4>>;
     Var K;
     FpW(const BigInt& p, bool gmp) : K(crear(p, gmp)) {}
 
@@ -383,13 +395,20 @@ struct FpW {
     static Var crear(const BigInt& p, bool gmp) {
         if (!gmp && Fp64::fits(p)) return Var(std::in_place_type<Fp64>, p);
         if (!gmp && FpN2::fits(p)) return Var(std::in_place_type<FpN2>, p);
+        // Fase 11: FpN<3> y FpN<4> solo admiten p de su rango (fits), y todo
+        // primo de ese rango es impar: tampoco rechazan ninguno.
+        if (!gmp && FpN3::fits(p)) return Var(std::in_place_type<FpN3>, p);
+        if (!gmp && FpN4::fits(p)) return Var(std::in_place_type<FpN4>, p);
         return Var(std::in_place_type<Fp>, p);
     }
 };
 
 struct FqW {
-    using Var = std::variant<Fq, Fq64, FqTab, FqSwar>;
-    using PolyVar = std::variant<alcp::Poly<Fq>, alcp::Poly<Fq64>, alcp::Poly<FqTab>, alcp::Poly<FqSwar>>;
+    // Fase 14: tres alternativas más, las extensiones sobre FpN<2>, FpN<3> y
+    // FpN<4> (p de 63 a 256 bits).
+    using Var = std::variant<Fq, Fq64, FqTab, FqSwar, FqN2, FqN3, FqN4>;
+    using PolyVar = std::variant<alcp::Poly<Fq>, alcp::Poly<Fq64>, alcp::Poly<FqTab>, alcp::Poly<FqSwar>, alcp::Poly<FqN2>,
+                                 alcp::Poly<FqN3>, alcp::Poly<FqN4>>;
     Var K;
     FqW(const BigInt& q, bool gmp) : K(desde_q(q, gmp)) {}
     FqW(const BigInt& p, std::vector<BigInt> g, bool gmp) : K(desde_modulo(p, std::move(g), gmp)) {}
@@ -408,6 +427,10 @@ struct FqW {
                 if (FqSwar::fits(p, e)) return Var(std::in_place_type<FqSwar>, q);
                 return Var(std::in_place_type<Fq64>, q);
             }
+            // Fase 14: mismo módulo aleatorio y mismo generador que Fq(q).
+            if (FpN2::fits(p)) return Var(std::in_place_type<FqN2>, q);
+            if (FpN3::fits(p)) return Var(std::in_place_type<FqN3>, q);
+            if (FpN4::fits(p)) return Var(std::in_place_type<FqN4>, q);
         }
         return Var(std::in_place_type<Fq>, q);
     }
@@ -419,6 +442,10 @@ struct FqW {
             if (FqSwar::fits(p, e)) return Var(std::in_place_type<FqSwar>, Fp64(p), std::move(g));
             return Var(std::in_place_type<Fq64>, Fp64(p), std::move(g));
         }
+        // Fase 14: FpN<N> valida p como Fp (mismo mensaje si no es primo).
+        if (!gmp && FpN2::fits(p)) return Var(std::in_place_type<FqN2>, FpN2(p), std::move(g));
+        if (!gmp && FpN3::fits(p)) return Var(std::in_place_type<FqN3>, FpN3(p), std::move(g));
+        if (!gmp && FpN4::fits(p)) return Var(std::in_place_type<FqN4>, FpN4(p), std::move(g));
         return Var(std::in_place_type<Fq>, Fp(p), std::move(g));
     }
 };
@@ -483,6 +510,14 @@ inline Fp64::Elem elem_in(const Fp64& K, const BigInt& v) { return K.from_int(v)
 inline BigInt elem_out(const Fp64& K, const Fp64::Elem& e) { return K.to_bigint(e); }
 inline FpN2::Elem elem_in(const FpN2& K, const BigInt& v) { return K.from_int(v); }
 inline BigInt elem_out(const FpN2& K, const FpN2::Elem& e) { return K.to_bigint(e); }
+// Fase 11: FpN<3> y FpN<4> (el elemento está en forma de Montgomery; from_int
+// y to_bigint convierten).
+template <std::size_t N>
+    requires(N >= 3)
+typename FpN<N>::Elem elem_in(const FpN<N>& K, const BigInt& v) { return K.from_int(v); }
+template <std::size_t N>
+    requires(N >= 3)
+BigInt elem_out(const FpN<N>& K, const typename FpN<N>::Elem& e) { return K.to_bigint(e); }
 template <class B>
 typename alcp::FqT<B>::Elem elem_in(const alcp::FqT<B>& K, const BigInt& v) { return K.from_index(v); }
 template <class B>
@@ -514,6 +549,10 @@ inline Fp64::Elem elem_in(const Fp64& K, const EntInt& x) {
 }
 // Fase 7: con FpN2, igual sin mpz (FpN2::from_i64 da lo mismo que from_int).
 inline FpN2::Elem elem_in(const FpN2& K, const EntInt& x) { return x.corto ? K.from_i64(x.v) : K.from_int(x.grande); }
+// Fase 11: lo mismo con FpN<3> y FpN<4>.
+template <std::size_t N>
+    requires(N >= 3)
+typename FpN<N>::Elem elem_in(const FpN<N>& K, const EntInt& x) { return x.corto ? K.from_i64(x.v) : K.from_int(x.grande); }
 template <class Field>
 typename Field::Elem elem_in(const Field& K, const EntInt& x) { return elem_in(K, x.big()); }
 
@@ -522,6 +561,9 @@ typename Field::Elem elem_in(const Field& K, const EntInt& x) { return elem_in(K
 // los demás cuerpos llaman a K.from_int como antes.
 inline Fp64::Elem desde_int(const Fp64& K, const EntInt& x) { return elem_in(K, x); }
 inline FpN2::Elem desde_int(const FpN2& K, const EntInt& x) { return elem_in(K, x); }
+template <std::size_t N>
+    requires(N >= 3)
+typename FpN<N>::Elem desde_int(const FpN<N>& K, const EntInt& x) { return elem_in(K, x); }
 template <class Field>
 typename Field::Elem desde_int(const Field& K, const EntInt& x) { return K.from_int(x.big()); }
 
@@ -563,6 +605,9 @@ py::object lista_sal(const Field& K, const std::vector<typename Field::Elem>& v)
 inline py::tuple clave(const Fp& K) { return py::make_tuple("Fp", K.characteristic()); }
 inline py::tuple clave(const Fp64& K) { return py::make_tuple("Fp", K.characteristic()); }
 inline py::tuple clave(const FpN2& K) { return py::make_tuple("Fp", K.characteristic()); }
+template <std::size_t N>
+    requires(N >= 3)
+py::tuple clave(const FpN<N>& K) { return py::make_tuple("Fp", K.characteristic()); }
 template <class B>
 py::tuple clave(const alcp::FqT<B>& K) {
     return py::make_tuple("Fq", K.characteristic(), py::tuple(py::cast(K.modulus())));
@@ -570,17 +615,22 @@ py::tuple clave(const alcp::FqT<B>& K) {
 inline py::tuple clave(const FqTab& K) { return clave(K.reference()); }
 
 // El repr es evaluable y da un cuerpo igual: si se forzó GMP para un p que
-// cabría en 64 bits, se añade backend='gmp'.  En Fp también para un p del
-// rango de FpN2 (fase 7); en Fq no, porque Fq no tiene backend de dos palabras.
+// cabría en 64 bits, se añade backend='gmp'.  También para un p del rango de
+// FpN2 (fase 7) o de FpN<3> y FpN<4> (fase 11), en Fp y, desde la fase 14, en Fq.
 inline std::string sufijo_backend(const BigInt& p, bool es_gmp) {
-    return es_gmp && Fp64::fits(p) ? ", backend='gmp'" : "";
+    // Fase 14: también en Fq con p del rango de FpN (antes solo en Fp).
+    const bool hay_otro = Fp64::fits(p) || FpN2::fits(p) || FpN3::fits(p) || FpN4::fits(p);
+    return es_gmp && hay_otro ? ", backend='gmp'" : "";
 }
 inline std::string repr_cuerpo(const Fp& K) {
     const BigInt& p = K.characteristic();
-    return "Fp(" + p.get_str() + (FpN2::fits(p) ? ", backend='gmp'" : sufijo_backend(p, true)) + ")";
+    return "Fp(" + p.get_str() + sufijo_backend(p, true) + ")";
 }
 inline std::string repr_cuerpo(const Fp64& K) { return "Fp(" + K.characteristic().get_str() + ")"; }
 inline std::string repr_cuerpo(const FpN2& K) { return "Fp(" + K.characteristic().get_str() + ")"; }
+template <std::size_t N>
+    requires(N >= 3)
+std::string repr_cuerpo(const FpN<N>& K) { return "Fp(" + K.characteristic().get_str() + ")"; }
 template <class B>
 std::string repr_cuerpo(const alcp::FqT<B>& K) {
     std::string s = "Fq(" + K.characteristic().get_str() + ", [";
@@ -864,7 +914,9 @@ struct OpsCuerpo {
         return en(f, [](const auto& K) -> std::string {
             using T = std::decay_t<decltype(K)>;
             if constexpr (std::is_same_v<T, Fp> || std::is_same_v<T, Fq>) return "gmp";
-            else if constexpr (std::is_same_v<T, FpN2>) return "u128";
+            else if constexpr (std::is_same_v<T, FpN2> || std::is_same_v<T, FqN2>) return "u128";
+            else if constexpr (std::is_same_v<T, FpN3> || std::is_same_v<T, FqN3>) return "u192";  // fases 11 y 14
+            else if constexpr (std::is_same_v<T, FpN4> || std::is_same_v<T, FqN4>) return "u256";  // fases 11 y 14
             else return "u64";
         });
     }
@@ -909,8 +961,7 @@ struct OpsCuerpo {
 // Exclusivo de Fp.
 struct OpsFp {
     static std::shared_ptr<FpW> crear(const BigInt& p, const std::string& backend) {
-        const bool gmp = backend_gmp(backend);
-        return std::make_shared<FpW>(p, gmp);
+        return std::make_shared<FpW>(p, backend_gmp(backend));
     }
     static int n(const FpW& /*f*/) { return 1; }
 };
@@ -923,12 +974,10 @@ inline const Fq64& ref_fq(const FqTab& k) { return k.reference(); }
 // Exclusivo de Fq.
 struct OpsFq {
     static std::shared_ptr<FqW> crear_q(const BigInt& q, const std::string& backend) {
-        const bool gmp = backend_gmp(backend);
-        return std::make_shared<FqW>(q, gmp);
+        return std::make_shared<FqW>(q, backend_gmp(backend));
     }
     static std::shared_ptr<FqW> crear_mod(const BigInt& p, const std::vector<BigInt>& g, const std::string& backend) {
-        const bool gmp = backend_gmp(backend);
-        return std::make_shared<FqW>(p, g, gmp);
+        return std::make_shared<FqW>(p, g, backend_gmp(backend));
     }
     static unsigned long n(const FqW& f) { return en(f, [](const auto& K) { return K.extension_degree(); }); }
     static std::vector<BigInt> modulus(const FqW& f) { return en(f, [](const auto& K) { return K.modulus(); }); }

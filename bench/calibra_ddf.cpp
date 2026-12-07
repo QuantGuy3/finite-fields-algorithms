@@ -8,6 +8,7 @@
 //
 //   g++ -std=c++23 -O3 -DALCP_DDF_KS_MIN=33 -Iinclude bench/calibra_ddf.cpp -lgmpxx -lgmp -static -o build/calibra_ddf.exe
 #include "alcp/alcp.hpp"
+#include "medida.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -15,23 +16,10 @@
 #include <vector>
 
 using namespace alcp;
-using reloj = std::chrono::steady_clock;
 
 template <class Fn>
 double medir_ms(Fn&& fn) {
-    double mejor = 1e300;
-    for (int tanda = 0; tanda < 3; ++tanda) {
-        int veces = 0;
-        auto t0 = reloj::now();
-        double dt = 0;
-        do {
-            fn(veces % 8);
-            ++veces;
-            dt = std::chrono::duration<double, std::milli>(reloj::now() - t0).count();
-        } while (dt < 60 && veces < 1000);
-        mejor = std::min(mejor, dt / veces);
-    }
-    return mejor;
+    return medida::por_llamada<std::milli>(fn, {.tandas = 3, .minimo = 60, .ciclo = 8, .max_veces = 1000});
 }
 
 template <class Field>

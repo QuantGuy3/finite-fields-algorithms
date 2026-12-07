@@ -1,0 +1,64 @@
+
+== F_((2^127-1)^2), FpN2, grado de extensión 2 ==
+  mul de elementos               Fq GMP      4066.8 ns   FqT<FpN>      1347.8 ns    3.02x
+  add de elementos               Fq GMP      1796.2 ns   FqT<FpN>       448.2 ns    4.01x
+  inv de elementos               Fq GMP     36250.4 ns   FqT<FpN>     24664.2 ns    1.47x
+  producto 4 x 4                 Fq GMP     72420.9 ns   FqT<FpN>     15864.6 ns    4.56x
+  producto 16 x 16               Fq GMP    423186.4 ns   FqT<FpN>     97473.0 ns    4.34x
+  producto 64 x 64               Fq GMP    120108.7 ns   FqT<FpN>     78431.8 ns    1.53x
+  producto 128 x 128             Fq GMP    283996.7 ns   FqT<FpN>    201610.1 ns    1.41x
+  gcd de grado 8                 Fq GMP     29379.1 ns   FqT<FpN>     11400.4 ns    2.58x
+  gcd_ext de grado 8             Fq GMP     52233.1 ns   FqT<FpN>     20130.8 ns    2.59x
+  gcd de grado 32                Fq GMP   3015675.0 ns   FqT<FpN>   1191616.1 ns    2.53x
+  gcd_ext de grado 32            Fq GMP  10648366.7 ns   FqT<FpN>   4004875.0 ns    2.66x
+  factor de grado 6              Fq GMP  39854600.0 ns   FqT<FpN>  16264100.0 ns    2.45x
+  is_irreducible de grado 6      Fq GMP  49080800.0 ns   FqT<FpN>  16641850.0 ns    2.95x
+  resultados iguales
+
+== F_((2^192-2^64-1)^2), FpN<3>, grado de extensión 2 ==
+  mul de elementos               Fq GMP      4836.4 ns   FqT<FpN>      1799.9 ns    2.69x
+  add de elementos               Fq GMP      2960.0 ns   FqT<FpN>       501.7 ns    5.90x
+  inv de elementos               Fq GMP      7408.0 ns   FqT<FpN>      4529.0 ns    1.64x
+  producto 4 x 4                 Fq GMP      6729.6 ns   FqT<FpN>      1750.1 ns    3.85x
+  producto 16 x 16               Fq GMP     40637.2 ns   FqT<FpN>     10693.9 ns    3.80x
+  producto 64 x 64               Fq GMP    169045.0 ns   FqT<FpN>    124841.2 ns    1.35x
+  producto 128 x 128             Fq GMP    481742.5 ns   FqT<FpN>    397742.2 ns    1.21x
+  gcd de grado 8                 Fq GMP    544715.7 ns   FqT<FpN>    206395.6 ns    2.64x
+  gcd_ext de grado 8             Fq GMP    984200.0 ns   FqT<FpN>    359750.0 ns    2.74x
+  gcd de grado 32                Fq GMP   4446150.0 ns   FqT<FpN>   1650604.3 ns    2.69x
+  gcd_ext de grado 32            Fq GMP  12228066.7 ns   FqT<FpN>   4404362.5 ns    2.78x
+  factor de grado 6              Fq GMP  76630600.0 ns   FqT<FpN>  27071300.0 ns    2.83x
+  is_irreducible de grado 6      Fq GMP  68920100.0 ns   FqT<FpN>   6149940.0 ns   11.21x
+  resultados iguales
+
+== F_((2^255-19)^2), FpN<4>, grado de extensión 2 ==
+  mul de elementos               Fq GMP       413.9 ns   FqT<FpN>       193.8 ns    2.14x
+  add de elementos               Fq GMP       126.9 ns   FqT<FpN>        43.0 ns    2.95x
+  inv de elementos               Fq GMP      4331.7 ns   FqT<FpN>      3117.4 ns    1.39x
+  producto 4 x 4                 Fq GMP      6287.8 ns   FqT<FpN>      2051.9 ns    3.06x
+  producto 16 x 16               Fq GMP    511678.0 ns   FqT<FpN>    199547.2 ns    2.56x
+  producto 64 x 64               Fq GMP   2835983.3 ns   FqT<FpN>   2479613.3 ns    1.14x
+  producto 128 x 128             Fq GMP   8311375.0 ns   FqT<FpN>   8443980.0 ns    0.98x
+  gcd de grado 8                 Fq GMP    622089.3 ns   FqT<FpN>    302354.2 ns    2.06x
+  gcd_ext de grado 8             Fq GMP   1322129.4 ns   FqT<FpN>    545370.5 ns    2.42x
+  gcd de grado 32                Fq GMP   4966425.0 ns   FqT<FpN>   2219376.9 ns    2.24x
+  gcd_ext de grado 32            Fq GMP   1012840.0 ns   FqT<FpN>    461986.8 ns    2.19x
+  factor de grado 6              Fq GMP   6518800.0 ns   FqT<FpN>   3034360.0 ns    2.15x
+  is_irreducible de grado 6      Fq GMP   7208550.0 ns   FqT<FpN>   3264660.0 ns    2.21x
+  resultados iguales
+
+== F_((2^255-19)^6), FpN<4>, grado de extensión 6 ==
+  mul de elementos               Fq GMP      1955.8 ns   FqT<FpN>       970.9 ns    2.01x
+  add de elementos               Fq GMP      4804.8 ns   FqT<FpN>       988.9 ns    4.86x
+  inv de elementos               Fq GMP    355528.4 ns   FqT<FpN>    136508.0 ns    2.60x
+  producto 4 x 4                 Fq GMP    334011.6 ns   FqT<FpN>    135663.2 ns    2.46x
+  producto 16 x 16               Fq GMP   4613750.0 ns   FqT<FpN>   1635813.6 ns    2.82x
+  producto 64 x 64               Fq GMP  15074150.0 ns   FqT<FpN>  13246525.0 ns    1.14x
+  producto 128 x 128             Fq GMP  30394700.0 ns   FqT<FpN>   6698840.0 ns    4.54x
+  gcd de grado 8                 Fq GMP    252214.5 ns   FqT<FpN>    103087.3 ns    2.45x
+  gcd_ext de grado 8             Fq GMP    397284.9 ns   FqT<FpN>    187846.4 ns    2.11x
+  gcd de grado 32                Fq GMP   2072900.0 ns   FqT<FpN>    965011.1 ns    2.15x
+  gcd_ext de grado 32            Fq GMP   5706100.0 ns   FqT<FpN>   2661307.7 ns    2.14x
+  factor de grado 6              Fq GMP 309416300.0 ns   FqT<FpN> 134398200.0 ns    2.30x
+  is_irreducible de grado 6      Fq GMP 116986900.0 ns   FqT<FpN>  52557800.0 ns    2.23x
+  resultados iguales

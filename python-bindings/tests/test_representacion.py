@@ -53,6 +53,10 @@ def casos():
          "GF(9, modulus='x^2 + 1')['x']('(a + 1)*x^3 + 2*x + a')"),
         (Kx("a x^2 + x"), "ax² + x", "a*x^2 + x", "a x^{2} + x",
          "GF(9, modulus='x^2 + 1')['x']('a*x^2 + x')"),
+        # Coeficiente «2a»: una sola letra seguida (la cifra no cuenta), así
+        # que en Unicode va pegado a la variable, sin «·».
+        (Kx("2a x^2"), "2ax²", "2*a*x^2", "2 a x^{2}",
+         "GF(9, modulus='x^2 + 1')['x']('2*a*x^2')"),
         (F["xy"]("2xy^2 + xy"), "2·xy² + xy", "2*xy^2 + xy", r"2 \mathit{xy}^{2} + \mathit{xy}",
          "GF(7)['xy']('2*xy^2 + xy')"),
         (L["x"]("alpha x^2 + (alpha+1)x + alpha^3"), "alpha·x² + (alpha + 1)·x + 2·alpha",

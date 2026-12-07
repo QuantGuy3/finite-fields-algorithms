@@ -26,6 +26,7 @@
 
 #include <concepts>
 #include <string>
+#include <type_traits>
 
 namespace alcp {
 
@@ -129,6 +130,52 @@ bool fields_match(const Field& a, const Field& b) {
         return static_cast<bool>(a == b);
     else
         return false;
+}
+
+// a^k para cualquier entero k, como lo hacen todos los cuerpos: con k < 0 se
+// invierte a primero (K.inv(0) lanza alcp::division_by_zero) y se eleva a -k.
+// pot es la potencia de exponente e >= 0 propia del cuerpo: un invocable
+// pot(b, e) con e BigInt, o un miembro de F que recibe (b, mpz_srcptr e).
+template <class F, class Pot>
+typename F::Elem pow_entero(const F& K, const typename F::Elem& a, const BigInt& k, Pot&& pot) {
+    const auto elevar = [&](const typename F::Elem& b, const BigInt& e) -> typename F::Elem {
+        if constexpr (std::is_member_function_pointer_v<std::remove_cvref_t<Pot>>)
+            return (K.*pot)(b, e.get_mpz_t());
+        else
+            return pot(b, e);
+    };
+    if (sgn(k) < 0) return elevar(K.inv(a), BigInt(-k));
+    return elevar(a, k);
+}
+
+// b^e (e >= 0) por cuadrados sucesivos, de derecha a izquierda, con K.mul.
+// Lo usan los cuerpos sin una potencia propia más rápida (FqT y FqSwar).
+template <class F>
+typename F::Elem pow_binaria(const F& K, typename F::Elem b, BigInt e) {
+    typename F::Elem r = K.one();
+    while (e > 0) {
+        if (mpz_odd_p(e.get_mpz_t())) r = K.mul(r, b);
+        e >>= 1;
+        if (e > 0) b = K.mul(b, b);
+    }
+    return r;
+}
+
+// a^k para cualquier entero k en los cuerpos sin potencia propia: pow_binaria.
+template <class F>
+typename F::Elem pow_entero(const F& K, const typename F::Elem& a, const BigInt& k) {
+    return pow_entero(K, a, k, [&K](const typename F::Elem& b, const BigInt& e) { return pow_binaria(K, b, e); });
+}
+
+// Mayor k con 2^k | (q - 1): la mayor transformada de potencia de 2 que
+// admite un cuerpo de q >= 2 elementos.  Con q = 2 es v2(1) = 0 (no hay FFT útil).
+inline unsigned long fft_capacidad(const BigInt& q) { return v2(q - 1); }
+
+// ¿Tiene p > 0 entre lo y hi bits?  (El rango de tamaños de un cuerpo.)
+inline bool bits_entre(const BigInt& p, std::size_t lo, std::size_t hi) {
+    if (sgn(p) <= 0) return false;
+    const std::size_t b = bit_length(p);
+    return b >= lo && b <= hi;
 }
 
 }  // namespace detail

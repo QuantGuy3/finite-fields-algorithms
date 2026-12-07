@@ -87,11 +87,12 @@ def coeffs_fp(fpx, poly):
 def s_poly(ints):
     return ",".join(str(i) for i in ints) if ints else "0"
 
-def rand_poly_ints(p, deg):
+def rand_poly_idxs(n, deg):
+    """Índices de coeficientes en [0, n) de un polinomio de grado deg (líder no nulo)."""
     if deg < 0:
         return [0]
-    c = [random.randrange(p) for _ in range(deg)]
-    c.append(random.randrange(1, p))   # nonzero leading
+    c = [random.randrange(n) for _ in range(deg)]
+    c.append(random.randrange(1, n))   # nonzero leading
     return c
 
 def canon_factors_fp(fpx, faclist):
@@ -108,13 +109,6 @@ def poly_fq(fqx, fq, idxs):
 
 def coeffs_fq(fqx, fq, poly):
     return [fq.conv_a_int(c) for c in fqx.conv_a_tuple(poly)]
-
-def rand_poly_fq_idxs(q, deg):
-    if deg < 0:
-        return [0]
-    c = [random.randrange(q) for _ in range(deg)]
-    c.append(random.randrange(1, q))
-    return c
 
 def canon_factors_fq(fqx, fq, faclist):
     items = []
@@ -167,8 +161,8 @@ def casos_fp():
         fp = cf.cuerpo_fp(p)
         fpx = cf.anillo_fp_x(fp)
         for _ in range(12):
-            fI = rand_poly_ints(p, random.randint(0, 7))
-            gI = rand_poly_ints(p, random.randint(0, 5))
+            fI = rand_poly_idxs(p, random.randint(0, 7))
+            gI = rand_poly_idxs(p, random.randint(0, 5))
             f, g = poly_fp(fpx, fI), poly_fp(fpx, gI)
 
             emit("FPX_MUL", p, s_poly(fI), s_poly(gI), s_poly(coeffs_fp(fpx, fpx.mult(f, g))))
@@ -189,7 +183,7 @@ def casos_fp():
 
         # irreducibility + factorization
         for _ in range(10):
-            fI = rand_poly_ints(p, random.randint(1, 5))
+            fI = rand_poly_idxs(p, random.randint(1, 5))
             f = poly_fp(fpx, fI)
             emit("FPX_IRRED", p, s_poly(fI), 1 if f.es_irreducible else 0)
         for _ in range(8):
@@ -198,7 +192,7 @@ def casos_fp():
             for _ in range(random.randint(1, 3)):
                 d = random.randint(1, 3)
                 e = random.randint(1, 2)
-                base = poly_fp(fpx, rand_poly_ints(p, d))
+                base = poly_fp(fpx, rand_poly_idxs(p, d))
                 comp = fpx.mult(comp, base ** e)
             cI = coeffs_fp(fpx, comp)
             if fpx.grado(comp) >= 1:
@@ -212,8 +206,8 @@ def casos_fp():
     # pot_mod over a fixed prime
     fp = cf.cuerpo_fp(7); fpx = cf.anillo_fp_x(fp)
     for _ in range(8):
-        aI = rand_poly_ints(7, random.randint(1, 4))
-        mI = rand_poly_ints(7, random.randint(1, 3))
+        aI = rand_poly_idxs(7, random.randint(1, 4))
+        mI = rand_poly_idxs(7, random.randint(1, 3))
         k = random.randint(0, 25)
         a, m = poly_fp(fpx, aI), poly_fp(fpx, mI)
         if fpx.grado(m) >= 1:
@@ -256,8 +250,8 @@ def casos_fq():
         q = fq.fq
         fld = f"{p};{','.join(str(c) for c in gmod)}"
         for _ in range(10):
-            fI = rand_poly_fq_idxs(q, random.randint(0, 5))
-            gI = rand_poly_fq_idxs(q, random.randint(0, 4))
+            fI = rand_poly_idxs(q, random.randint(0, 5))
+            gI = rand_poly_idxs(q, random.randint(0, 4))
             f, g = poly_fq(fqx, fq, fI), poly_fq(fqx, fq, gI)
             emit("FQX_MUL", fld, s_poly(fI), s_poly(gI), s_poly(coeffs_fq(fqx, fq, fqx.mult(f, g))))
             if fqx.grado(g) >= 0 and any(gI):
@@ -266,7 +260,7 @@ def casos_fq():
                      s_poly(coeffs_fq(fqx, fq, qq)), s_poly(coeffs_fq(fqx, fq, rr)))
             emit("FQX_GCD", fld, s_poly(fI), s_poly(gI), s_poly(coeffs_fq(fqx, fq, fqx.gcd(f, g))))
         for _ in range(6):
-            fI = rand_poly_fq_idxs(q, random.randint(1, 4))
+            fI = rand_poly_idxs(q, random.randint(1, 4))
             f = poly_fq(fqx, fq, fI)
             emit("FQX_IRRED", fld, s_poly(fI), 1 if f.es_irreducible else 0)
         for _ in range(5):
@@ -274,7 +268,7 @@ def casos_fq():
             for _ in range(random.randint(1, 2)):
                 d = random.randint(1, 2)
                 e = random.randint(1, 2)
-                base = poly_fq(fqx, fq, rand_poly_fq_idxs(q, d))
+                base = poly_fq(fqx, fq, rand_poly_idxs(q, d))
                 comp = fqx.mult(comp, base ** e)
             if fqx.grado(comp) >= 1:
                 cI = coeffs_fq(fqx, fq, comp)

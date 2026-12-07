@@ -23,6 +23,7 @@
 //      regiones paralelas: NTT multi-limb de Fp, Fq64 (mariposas genéricas y
 //      Karatsuba).
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <chrono>
@@ -36,58 +37,21 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
 
-template <class Ex, class Fn>
-bool throws_exactly(Fn&& f) {
-    try {
-        f();
-    } catch (const std::exception& e) {
-        return typeid(e) == typeid(Ex);
-    }
-    return false;
+// Variante propia del test (no equivale a Rng::below): enteros de unos 126 bits.
+BigInt big_below(Rng& R, const BigInt& n) {
+    BigInt r = (BigInt(static_cast<unsigned long>(R.next() >> 33)) << 62) + BigInt(static_cast<unsigned long>(R.next() >> 33)) * 7919 +
+               BigInt(static_cast<unsigned long>(R.next() & 0xFFFFFFFFu));
+    r = (r << 64) + BigInt(static_cast<unsigned long>(R.next() & 0xFFFFFFFFu));
+    return r % n;
 }
-#define CHECK_THROWS(Ex, expr) CHECK_MSG(throws_exactly<Ex>([&] { (void)(expr); }), "lanza " #Ex ": " #expr)
-
-// Coeficientes como BigInt, para comparar backends.
-std::vector<BigInt> big(const Poly<Fp>& p) { return p.coeffs(); }
-std::vector<BigInt> big(const Poly<Fp64>& p) {
-    std::vector<BigInt> r;
-    for (auto c : p.coeffs()) r.push_back(p.field().to_bigint(c));
-    return r;
-}
-std::vector<BigInt> big(const Poly<Fq>& p) {
-    std::vector<BigInt> r;
-    for (const auto& c : p.coeffs()) r.push_back(p.field().to_index(c));
-    return r;
-}
-std::vector<BigInt> big(const Poly<Fq64>& p) {
-    std::vector<BigInt> r;
-    for (const auto& c : p.coeffs()) r.push_back(p.field().to_index(c));
-    return r;
-}
-
-// Polinomio aleatorio (generador propio, independiente del de la librería).
-struct Rng {
-    std::uint64_t s;
-    std::uint64_t next() {
-        std::uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
-    }
-    BigInt big_below(const BigInt& n) {
-        BigInt r = (BigInt(static_cast<unsigned long>(next() >> 33)) << 62) + BigInt(static_cast<unsigned long>(next() >> 33)) * 7919 +
-                   BigInt(static_cast<unsigned long>(next() & 0xFFFFFFFFu));
-        r = (r << 64) + BigInt(static_cast<unsigned long>(next() & 0xFFFFFFFFu));
-        return r % n;
-    }
-};
 
 std::vector<BigInt> rand_ints(Rng& R, const BigInt& n, std::size_t len) {
     std::vector<BigInt> v;
-    for (std::size_t i = 0; i < len; ++i) v.push_back(R.big_below(n));
+    for (std::size_t i = 0; i < len; ++i) v.push_back(big_below(R, n));
     return v;
 }
 
@@ -100,7 +64,7 @@ void test_elementos(const BigInt& p) {
     Rng R{std::uint64_t(mpz_get_ui(p.get_mpz_t())) * 31 + 7};
     bool ok = true;
     for (int it = 0; it < 2000 && ok; ++it) {
-        const BigInt x = R.big_below(p), y = R.big_below(p);
+        const BigInt x = big_below(R, p), y = big_below(R, p);
         const auto a = F.from_int(x), b = F.from_int(y);
         ok = ok && F.to_bigint(a) == x && F.to_bigint(b) == y;
         ok = ok && F.to_bigint(F.add(a, b)) == G.add(x, y);
@@ -111,11 +75,11 @@ void test_elementos(const BigInt& p) {
             ok = ok && F.to_bigint(F.inv(b)) == G.inv(y);
             ok = ok && F.to_bigint(F.div(a, b)) == G.div(x, y);
         }
-        const BigInt k = R.big_below(p * p * 1000) - p * p * 500;  // exponentes con signo y grandes
+        const BigInt k = big_below(R, p * p * 1000) - p * p * 500;  // exponentes con signo y grandes
         if (x != 0 || k >= 0) ok = ok && F.to_bigint(F.pow(a, k)) == G.pow(x, k);
         ok = ok && F.to_string(a) == G.to_string(x);
         // from_int de enteros negativos y enormes
-        const BigInt z = (R.big_below(p) - p * 3) * (BigInt(1) << 200) - 5;
+        const BigInt z = (big_below(R, p) - p * 3) * (BigInt(1) << 200) - 5;
         ok = ok && F.to_bigint(F.from_int(z)) == G.from_int(z);
         ok = ok && F.to_bigint(F.from_int(-z)) == G.from_int(-z);
     }
@@ -158,7 +122,7 @@ void test_barrett_limites() {
             Fp64 F(p);
             Fp G(p);
             std::vector<BigInt> xs = {BigInt(1), BigInt(2) % p, p - 2, p - 1};
-            for (int i = 0; i < 40; ++i) xs.push_back(R.big_below(p));
+            for (int i = 0; i < 40; ++i) xs.push_back(big_below(R, p));
             for (const BigInt& x : xs)
                 for (const BigInt& y : xs) ok = ok && F.to_bigint(F.mul(F.from_int(x), F.from_int(y))) == G.mul(x, y);
             for (const BigInt& x : xs) ok = ok && F.to_bigint(F.pow(F.from_int(x), p - 2)) == G.pow(x, p - 2);
@@ -200,7 +164,7 @@ void test_polinomios(const BigInt& p, unsigned long semilla) {
         CHECK_MSG(big(fe.g) == big(e.g) && big(fe.x) == big(e.x) && big(fe.y) == big(e.y), ("gcd_ext" + tag).c_str());
         CHECK_MSG(big(fa.derivative()) == big(a.derivative()), ("derivative" + tag).c_str());
         CHECK_MSG(big(fa.monic()) == big(a.monic()), ("monic" + tag).c_str());
-        const BigInt x0 = R.big_below(p);
+        const BigInt x0 = big_below(R, p);
         CHECK_MSG(F.to_bigint(fa.evaluate(F.from_int(x0))) == a.evaluate(G.from_int(x0)), ("evaluate" + tag).c_str());
         if (d <= 33) CHECK_MSG(big(fb.compose(fb)) == big(b.compose(b)), ("compose" + tag).c_str());
         if (b.degree() >= 1) {
@@ -264,7 +228,7 @@ void test_extension(const BigInt& p, const std::vector<BigInt>& g, unsigned long
     const BigInt q = G.cardinality();
     bool ok = true;
     for (int it = 0; it < 60 && ok; ++it) {
-        const BigInt x = R.big_below(q), y = R.big_below(q);
+        const BigInt x = big_below(R, q), y = big_below(R, q);
         const auto a = F.from_index(x), b = F.from_index(y);
         const auto ga = G.from_index(x), gb = G.from_index(y);
         ok = ok && F.to_index(a) == x;
@@ -441,7 +405,7 @@ void test_ntt_y_paralelismo() {
         std::vector<Fq::Elem> ca, cb;
         std::vector<Fq64::Elem> ca64, cb64;
         for (std::size_t i = 0; i < n; ++i) {
-            const auto x = R.big_below(Q.cardinality()), y = R.big_below(Q.cardinality());
+            const auto x = big_below(R, Q.cardinality()), y = big_below(R, Q.cardinality());
             ca.push_back(Q.from_index(x));
             cb.push_back(Q.from_index(y));
             ca64.push_back(Q64.from_index(x));

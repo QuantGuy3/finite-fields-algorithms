@@ -1,0 +1,350 @@
+{
+ "maquina": {
+  "cpu": "AMD Ryzen 7 7730U with Radeon Graphics",
+  "logical_cpus": 16,
+  "physical_cores": 8,
+  "os": "Windows-11-10.0.26300-SP0",
+  "machine": "AMD64",
+  "python": "3.15.1",
+  "python_executable": "~\\Documents\\Archivos\\Proyectos\\finite-fields-algorithms\\.venv\\Scripts\\python.exe",
+  "power_plan": "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)",
+  "power": {
+   "ac_online": true,
+   "battery_percent": 99,
+   "battery_saver": false,
+   "no_battery": false
+  },
+  "date": "2026-11-12T23:57:27+01:00"
+ },
+ "versiones": {
+  "alcp_native": "rama local",
+  "flint": "no disponible (ImportError)"
+ },
+ "parametros": {
+  "reps": 5,
+  "min_time": 0.5,
+  "timeout": 180
+ },
+ "escenarios": [
+  {
+   "escenario": "fp30.mul.d100",
+   "grupo": "F_998244353",
+   "descripcion": "producto de dos polinomios de grado 100",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 1.3999997463542968e-06,
+     "mediana_s": 1.5999976312741637e-06,
+     "reps": 500,
+     "preparacion_s": 0.03609180000057677,
+     "checksum": "b114213b41a4315b"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp30.mul.d1000",
+   "grupo": "F_998244353",
+   "descripcion": "producto de dos polinomios de grado 1000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 9.69999746303074e-06,
+     "mediana_s": 9.799998224480078e-06,
+     "reps": 500,
+     "preparacion_s": 0.03213980000145966,
+     "checksum": "9ac84640941f412d"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp30.mul.d10000",
+   "grupo": "F_998244353",
+   "descripcion": "producto de dos polinomios de grado 10000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00023499999952036887,
+     "mediana_s": 0.00026679999791667797,
+     "reps": 500,
+     "preparacion_s": 0.031231600001774495,
+     "checksum": "c15ad70226e92353"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp30.divmod.d4000",
+   "grupo": "F_998244353",
+   "descripcion": "división con resto de grado 4000 entre grado 2000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00038779999886173755,
+     "mediana_s": 0.000393000002077315,
+     "reps": 500,
+     "preparacion_s": 0.0308528000023216,
+     "checksum": "56f1631511a58669"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp30.gcd.d1000",
+   "grupo": "F_998244353",
+   "descripcion": "mcd de dos polinomios de grado 1000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0002576000006229151,
+     "mediana_s": 0.00025910000113071874,
+     "reps": 500,
+     "preparacion_s": 0.030863799998769537,
+     "checksum": "080a9ed428559ef6"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp30.irred.d400",
+   "grupo": "F_998244353",
+   "descripcion": "test de irreducibilidad de un polinomio IRREDUCIBLE de grado 400",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.05981700000120327,
+     "mediana_s": 0.06024729999990086,
+     "reps": 9,
+     "preparacion_s": 5.160000000614673e-05,
+     "checksum": "3cbc87c7681f34db"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp30.factor.d300",
+   "grupo": "F_998244353",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 300",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.020994400001654867,
+     "mediana_s": 0.021316100001058658,
+     "reps": 24,
+     "preparacion_s": 0.03150629999800003,
+     "checksum": "2a631a3edb0cf14d"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp101.factor.d40",
+   "grupo": "F_101",
+   "descripcion": "factor() de un producto conocido de grado 40 con multiplicidades",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 6.759999814676121e-05,
+     "mediana_s": 7.539999933214858e-05,
+     "reps": 500,
+     "preparacion_s": 1.3299999409355223e-05,
+     "checksum": "beac702719576ae9"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp101.factor.d100",
+   "grupo": "F_101",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 100",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00031630000012228265,
+     "mediana_s": 0.0003328000020701438,
+     "reps": 500,
+     "preparacion_s": 0.03113090000260854,
+     "checksum": "424a0ca9965fddc2"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp101.irred.d200",
+   "grupo": "F_101",
+   "descripcion": "test de irreducibilidad de un polinomio IRREDUCIBLE de grado 200",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.003284800000983523,
+     "mediana_s": 0.003358400001161499,
+     "reps": 148,
+     "preparacion_s": 2.3799999326001853e-05,
+     "checksum": "3cbc87c7681f34db"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp127.mul.d500",
+   "grupo": "F_(2^127-1)",
+   "descripcion": "producto de dos polinomios de grado 500",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00025269999969168566,
+     "mediana_s": 0.00025410000125702936,
+     "reps": 500,
+     "preparacion_s": 0.03294820000155596,
+     "checksum": "6dea94a57c709dd7"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "fp127.factor.d20",
+   "grupo": "F_(2^127-1)",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 20",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.000607900001341477,
+     "mediana_s": 0.0006304500002443092,
+     "reps": 500,
+     "preparacion_s": 0.0314896999989287,
+     "checksum": "73c30342b7641448"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "f2e8.mul.d1000",
+   "grupo": "F_(2^8)",
+   "descripcion": "producto de grado 1000 en F_256 (módulo de AES)",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0002654000018083025,
+     "mediana_s": 0.0002688000004127389,
+     "reps": 500,
+     "preparacion_s": 0.032538200000999495,
+     "checksum": "c5bea53df6403519"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "f2e8.factor.d30",
+   "grupo": "F_(2^8)",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 30 en F_256",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00011300000187475234,
+     "mediana_s": 0.00011480000102892518,
+     "reps": 500,
+     "preparacion_s": 0.0311507000005804,
+     "checksum": "031d51f4b83860a1"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "f3e30.mul.d200",
+   "grupo": "F_(3^30)",
+   "descripcion": "producto de grado 200 en F_(3^30)",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0003039999974134844,
+     "mediana_s": 0.0003120000001217704,
+     "reps": 500,
+     "preparacion_s": 0.03162059999885969,
+     "checksum": "065a5139db7ab635"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  },
+  {
+   "escenario": "f3e30.factor.d5",
+   "grupo": "F_(3^30)",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 5 en F_(3^30)",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0005884000020159874,
+     "mediana_s": 0.0005942999996477738,
+     "reps": 500,
+     "preparacion_s": 0.03019489999860525,
+     "checksum": "e46efbed64da114c"
+    },
+    "flint": {
+     "estado": "no_instalada",
+     "motivo": "DLL load failed while importing fmpz_mod_poly: An Application Control policy has blocked this file."
+    }
+   }
+  }
+ ]
+}

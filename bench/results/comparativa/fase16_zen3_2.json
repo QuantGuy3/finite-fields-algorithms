@@ -1,0 +1,414 @@
+{
+ "maquina": {
+  "cpu": "AMD Ryzen 7 7730U with Radeon Graphics",
+  "logical_cpus": 16,
+  "physical_cores": 8,
+  "os": "Windows-11-10.0.26300-SP0",
+  "machine": "AMD64",
+  "python": "3.15.1",
+  "python_executable": "~\\Documents\\Archivos\\Proyectos\\finite-fields-algorithms\\.venv\\Scripts\\python.exe",
+  "power_plan": "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)",
+  "power": {
+   "ac_online": true,
+   "battery_percent": 18,
+   "battery_saver": false,
+   "no_battery": false
+  },
+  "date": "2026-12-05T13:44:52+01:00"
+ },
+ "versiones": {
+  "alcp_native": "rama local",
+  "flint": "0.9.0"
+ },
+ "parametros": {
+  "reps": 5,
+  "min_time": 0.5,
+  "timeout": 180
+ },
+ "escenarios": [
+  {
+   "escenario": "fp30.mul.d100",
+   "grupo": "F_998244353",
+   "descripcion": "producto de dos polinomios de grado 100",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 1.4998950064182281e-06,
+     "mediana_s": 1.600012183189392e-06,
+     "reps": 500,
+     "preparacion_s": 0.03317070007324219,
+     "checksum": "b114213b41a4315b"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 3.600027412176132e-06,
+     "mediana_s": 3.8000289350748062e-06,
+     "reps": 500,
+     "preparacion_s": 0.05533670005388558,
+     "checksum": "b114213b41a4315b"
+    }
+   }
+  },
+  {
+   "escenario": "fp30.mul.d1000",
+   "grupo": "F_998244353",
+   "descripcion": "producto de dos polinomios de grado 1000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 9.799841791391373e-06,
+     "mediana_s": 9.899958968162537e-06,
+     "reps": 500,
+     "preparacion_s": 0.03263500006869435,
+     "checksum": "9ac84640941f412d"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 6.909994408488274e-05,
+     "mediana_s": 7.080007344484329e-05,
+     "reps": 500,
+     "preparacion_s": 0.05537729989737272,
+     "checksum": "9ac84640941f412d"
+    }
+   }
+  },
+  {
+   "escenario": "fp30.mul.d10000",
+   "grupo": "F_998244353",
+   "descripcion": "producto de dos polinomios de grado 10000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00018190010450780392,
+     "mediana_s": 0.00021075003314763308,
+     "reps": 500,
+     "preparacion_s": 0.04090390005148947,
+     "checksum": "c15ad70226e92353"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.0017325999215245247,
+     "mediana_s": 0.0018343999981880188,
+     "reps": 267,
+     "preparacion_s": 0.05765169998630881,
+     "checksum": "c15ad70226e92353"
+    }
+   }
+  },
+  {
+   "escenario": "fp30.divmod.d4000",
+   "grupo": "F_998244353",
+   "descripcion": "división con resto de grado 4000 entre grado 2000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 7.620011456310749e-05,
+     "mediana_s": 7.990002632141113e-05,
+     "reps": 500,
+     "preparacion_s": 0.03452159999869764,
+     "checksum": "56f1631511a58669"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.0006794000510126352,
+     "mediana_s": 0.0007154999766498804,
+     "reps": 500,
+     "preparacion_s": 0.05872910004109144,
+     "checksum": "56f1631511a58669"
+    }
+   }
+  },
+  {
+   "escenario": "fp30.gcd.d1000",
+   "grupo": "F_998244353",
+   "descripcion": "mcd de dos polinomios de grado 1000",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0002609000075608492,
+     "mediana_s": 0.00026720017194747925,
+     "reps": 500,
+     "preparacion_s": 0.03243099991232157,
+     "checksum": "080a9ed428559ef6"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.0005795999895781279,
+     "mediana_s": 0.0005866000428795815,
+     "reps": 500,
+     "preparacion_s": 0.0561555998865515,
+     "checksum": "080a9ed428559ef6"
+    }
+   }
+  },
+  {
+   "escenario": "fp30.irred.d400",
+   "grupo": "F_998244353",
+   "descripcion": "test de irreducibilidad de un polinomio IRREDUCIBLE de grado 400",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.03576650004833937,
+     "mediana_s": 0.03641264990437776,
+     "reps": 14,
+     "preparacion_s": 5.630007945001125e-05,
+     "checksum": "3cbc87c7681f34db"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.22467370005324483,
+     "mediana_s": 0.2282816998194903,
+     "reps": 5,
+     "preparacion_s": 0.05390969989821315,
+     "checksum": "3cbc87c7681f34db"
+    }
+   }
+  },
+  {
+   "escenario": "fp30.factor.d300",
+   "grupo": "F_998244353",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 300",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.005407700082287192,
+     "mediana_s": 0.005663599935360253,
+     "reps": 88,
+     "preparacion_s": 0.03556369990110397,
+     "checksum": "2a631a3edb0cf14d"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.02365799993276596,
+     "mediana_s": 0.024574500042945147,
+     "reps": 21,
+     "preparacion_s": 0.05928159994073212,
+     "checksum": "2a631a3edb0cf14d"
+    }
+   }
+  },
+  {
+   "escenario": "fp101.factor.d40",
+   "grupo": "F_101",
+   "descripcion": "factor() de un producto conocido de grado 40 con multiplicidades",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 6.050011143088341e-05,
+     "mediana_s": 6.830005440860987e-05,
+     "reps": 500,
+     "preparacion_s": 1.090019941329956e-05,
+     "checksum": "beac702719576ae9"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 7.08999577909708e-05,
+     "mediana_s": 7.409998215734959e-05,
+     "reps": 500,
+     "preparacion_s": 0.053834799909964204,
+     "checksum": "beac702719576ae9"
+    }
+   }
+  },
+  {
+   "escenario": "fp101.factor.d100",
+   "grupo": "F_101",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 100",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0003331000916659832,
+     "mediana_s": 0.00035230000503361225,
+     "reps": 500,
+     "preparacion_s": 0.03838569996878505,
+     "checksum": "424a0ca9965fddc2"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.000457199988886714,
+     "mediana_s": 0.0004677498945966363,
+     "reps": 500,
+     "preparacion_s": 0.06456229998730123,
+     "checksum": "424a0ca9965fddc2"
+    }
+   }
+  },
+  {
+   "escenario": "fp101.irred.d200",
+   "grupo": "F_101",
+   "descripcion": "test de irreducibilidad de un polinomio IRREDUCIBLE de grado 200",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0035018001217395067,
+     "mediana_s": 0.003866799990646541,
+     "reps": 130,
+     "preparacion_s": 2.650008536875248e-05,
+     "checksum": "3cbc87c7681f34db"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.007658099988475442,
+     "mediana_s": 0.007956100162118673,
+     "reps": 63,
+     "preparacion_s": 0.053116400027647614,
+     "checksum": "3cbc87c7681f34db"
+    }
+   }
+  },
+  {
+   "escenario": "fp127.mul.d500",
+   "grupo": "F_(2^127-1)",
+   "descripcion": "producto de dos polinomios de grado 500",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00025500007905066013,
+     "mediana_s": 0.0002618000144138932,
+     "reps": 500,
+     "preparacion_s": 0.037323599914088845,
+     "checksum": "6dea94a57c709dd7"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.00032810005359351635,
+     "mediana_s": 0.00033870001789182425,
+     "reps": 500,
+     "preparacion_s": 0.056983600137755275,
+     "checksum": "6dea94a57c709dd7"
+    }
+   }
+  },
+  {
+   "escenario": "fp127.factor.d20",
+   "grupo": "F_(2^127-1)",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 20",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0006082002073526382,
+     "mediana_s": 0.0006362000713124871,
+     "reps": 500,
+     "preparacion_s": 0.032929399982094765,
+     "checksum": "73c30342b7641448"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.002605699934065342,
+     "mediana_s": 0.0028008499648422003,
+     "reps": 176,
+     "preparacion_s": 0.06144779990427196,
+     "checksum": "73c30342b7641448"
+    }
+   }
+  },
+  {
+   "escenario": "f2e8.mul.d1000",
+   "grupo": "F_(2^8)",
+   "descripcion": "producto de grado 1000 en F_256 (módulo de AES)",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00026130001060664654,
+     "mediana_s": 0.000264100031927228,
+     "reps": 500,
+     "preparacion_s": 0.03533560014329851,
+     "checksum": "c5bea53df6403519"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.0007733001839369535,
+     "mediana_s": 0.0008507999591529369,
+     "reps": 500,
+     "preparacion_s": 0.06557679991237819,
+     "checksum": "c5bea53df6403519"
+    }
+   }
+  },
+  {
+   "escenario": "f2e8.factor.d30",
+   "grupo": "F_(2^8)",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 30 en F_256",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00011250004172325134,
+     "mediana_s": 0.00011579995043575764,
+     "reps": 500,
+     "preparacion_s": 0.03250869992189109,
+     "checksum": "031d51f4b83860a1"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.008409400004893541,
+     "mediana_s": 0.008904400048777461,
+     "reps": 57,
+     "preparacion_s": 0.05630019982345402,
+     "checksum": "031d51f4b83860a1"
+    }
+   }
+  },
+  {
+   "escenario": "f3e30.mul.d200",
+   "grupo": "F_(3^30)",
+   "descripcion": "producto de grado 200 en F_(3^30)",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.00029710005037486553,
+     "mediana_s": 0.0003046001074835658,
+     "reps": 500,
+     "preparacion_s": 0.031797599978744984,
+     "checksum": "065a5139db7ab635"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.0005263001658022404,
+     "mediana_s": 0.0006887000054121017,
+     "reps": 500,
+     "preparacion_s": 0.05716399988159537,
+     "checksum": "065a5139db7ab635"
+    }
+   }
+  },
+  {
+   "escenario": "f3e30.factor.d5",
+   "grupo": "F_(3^30)",
+   "descripcion": "factor() de un polinomio mónico aleatorio de grado 5 en F_(3^30)",
+   "coinciden": true,
+   "resultados": {
+    "alcp_native": {
+     "estado": "ok",
+     "min_s": 0.0005568999331444502,
+     "mediana_s": 0.0005710500990971923,
+     "reps": 500,
+     "preparacion_s": 0.03491679998114705,
+     "checksum": "e46efbed64da114c"
+    },
+    "flint": {
+     "estado": "ok",
+     "min_s": 0.002085800049826503,
+     "mediana_s": 0.002151200082153082,
+     "reps": 233,
+     "preparacion_s": 0.05601599998772144,
+     "checksum": "e46efbed64da114c"
+    }
+   }
+  }
+ ]
+}

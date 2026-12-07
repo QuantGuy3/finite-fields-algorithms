@@ -1,0 +1,144 @@
+
+== N = 4, p = r de BLS12-381 (255 bits) ==
+elementos (por operación)
+  mul                                Fp    111.2 ns   FpN     23.7 ns    4.69x
+  mul + add                          Fp    156.5 ns   FpN     28.7 ns    5.46x
+  add                                Fp     46.7 ns   FpN      7.3 ns    6.39x
+  sub                                Fp     44.3 ns   FpN      4.5 ns    9.92x
+  inv                                Fp     1.30 us   FpN     1.33 us    0.98x
+  pow (exponente p - 2)              Fp     9.15 us   FpN     7.22 us    1.27x
+  acumulador: 64 fma + reduce        Fp     1.50 us   FpN    643.5 ns    2.33x
+producto por algoritmo (n x n coeficientes)
+  n = 4 Auto                         Fp     1.62 us   FpN    407.9 ns    3.98x
+  n = 4 escolar                      Fp     1.57 us   FpN    397.3 ns    3.96x
+  n = 4 Kronecker                    Fp     1.50 us   FpN    987.6 ns    1.52x
+  n = 8 Auto                         Fp     4.12 us   FpN     1.04 us    3.95x
+  n = 8 escolar                      Fp     4.10 us   FpN     1.05 us    3.91x
+  n = 8 Kronecker                    Fp     3.31 us   FpN     2.30 us    1.44x
+  n = 16 Auto                        Fp    11.79 us   FpN     3.18 us    3.71x
+  n = 16 escolar                     Fp    11.64 us   FpN     3.19 us    3.65x
+  n = 16 Karatsuba                   Fp    11.57 us   FpN     3.23 us    3.59x
+  n = 16 Kronecker                   Fp     8.22 us   FpN     5.79 us    1.42x
+  n = 24 Auto                        Fp    21.86 us   FpN     6.52 us    3.35x
+  n = 24 escolar                     Fp    21.84 us   FpN     6.53 us    3.34x
+  n = 24 Karatsuba                   Fp    21.81 us   FpN     6.50 us    3.36x
+  n = 24 Kronecker                   Fp    13.45 us   FpN    10.20 us    1.32x
+  n = 32 Auto                        Fp    19.78 us   FpN    10.98 us    1.80x
+  n = 32 escolar                     Fp    34.97 us   FpN    10.93 us    3.20x
+  n = 32 Karatsuba                   Fp    34.57 us   FpN    11.09 us    3.12x
+  n = 32 Kronecker                   Fp    19.67 us   FpN    15.36 us    1.28x
+  n = 48 Auto                        Fp    33.17 us   FpN    21.06 us    1.58x
+  n = 48 escolar                     Fp    71.54 us   FpN    23.74 us    3.01x
+  n = 48 Karatsuba                   Fp    82.00 us   FpN    21.06 us    3.89x
+  n = 48 Kronecker                   Fp    33.31 us   FpN    26.40 us    1.26x
+  n = 64 Auto                        Fp    47.98 us   FpN    35.02 us    1.37x
+  n = 64 escolar                     Fp   119.50 us   FpN    41.39 us    2.89x
+  n = 64 Karatsuba                   Fp   130.43 us   FpN    34.85 us    3.74x
+  n = 64 Kronecker                   Fp    48.25 us   FpN    38.82 us    1.24x
+  n = 96 Auto                        Fp    79.73 us   FpN    65.92 us    1.21x
+  n = 96 escolar                     Fp   254.07 us   FpN    88.59 us    2.87x
+  n = 96 Karatsuba                   Fp   274.76 us   FpN    66.09 us    4.16x
+  n = 96 Kronecker                   Fp    78.51 us   FpN    65.36 us    1.20x
+  n = 128 Auto                       Fp   112.74 us   FpN    93.55 us    1.21x
+  n = 128 escolar                    Fp   423.23 us   FpN   154.25 us    2.74x
+  n = 128 Karatsuba                  Fp   427.27 us   FpN   108.87 us    3.92x
+  n = 128 Kronecker                  Fp   111.45 us   FpN    93.89 us    1.19x
+  n = 256 Auto                       Fp   341.47 us   FpN   302.60 us    1.13x
+  n = 256 Karatsuba                  Fp   834.73 us   FpN   331.45 us    2.52x
+  n = 256 Kronecker                  Fp   291.79 us   FpN   264.94 us    1.10x
+  n = 512 Auto                       Fp   703.58 us   FpN   628.37 us    1.12x
+  n = 512 Karatsuba                  Fp    22.50 ms   FpN    14.60 ms    1.54x
+  n = 512 Kronecker                  Fp    10.12 ms   FpN     7.73 ms    1.31x
+  n = 2048 Auto                      Fp    49.41 ms   FpN    39.09 ms    1.26x
+polinomios
+  divmod 2n / n = 16                 Fp   241.87 us   FpN    65.30 us    3.70x
+  gcd n = 16                         Fp   443.30 us   FpN   137.55 us    3.22x
+  gcd_ext n = 16                     Fp     2.24 ms   FpN   678.75 us    3.30x
+  divmod 2n / n = 64                 Fp     1.81 ms   FpN   515.48 us    3.51x
+  gcd n = 64                         Fp     5.18 ms   FpN     1.52 ms    3.40x
+  gcd_ext n = 64                     Fp    32.17 ms   FpN     7.23 ms    4.45x
+  divmod 2n / n = 300                Fp    28.88 ms   FpN    11.17 ms    2.59x
+  gcd n = 300                        Fp    96.71 ms   FpN    32.44 ms    2.98x
+  gcd_ext n = 300                    Fp    83.73 ms   FpN    21.39 ms    3.91x
+  divmod 2n / n = 1000               Fp     7.92 ms   FpN     6.76 ms    1.17x
+  gcd n = 1000                       Fp    62.40 ms   FpN    24.09 ms    2.59x
+  gcd_ext n = 1000                   Fp   147.74 ms   FpN    65.99 ms    2.24x
+  pow_mod x^p, grado 12              Fp     2.43 ms   FpN   754.19 us    3.22x
+  is_irreducible, grado 12           Fp     2.64 ms   FpN   818.96 us    3.22x
+  factor, grado 12                   Fp     2.96 ms   FpN     1.06 ms    2.80x
+  pow_mod x^p, grado 32              Fp    11.78 ms   FpN     4.30 ms    2.74x
+  is_irreducible, grado 32           Fp   205.09 ms   FpN    68.03 ms    3.01x
+  factor, grado 32                   Fp   294.47 ms   FpN    95.64 ms    3.08x
+  pow_mod x^p, grado 64              Fp    43.98 ms   FpN    15.89 ms    2.77x
+
+== N = 3, p = 2^192 - 2^64 - 1 (192 bits) ==
+elementos (por operación)
+  mul                                Fp     94.0 ns   FpN     15.5 ns    6.07x
+  mul + add                          Fp    167.9 ns   FpN     19.9 ns    8.44x
+  add                                Fp     66.5 ns   FpN      5.8 ns   11.52x
+  sub                                Fp     48.8 ns   FpN      3.5 ns   14.06x
+  inv                                Fp    996.4 ns   FpN     1.02 us    0.98x
+  pow (exponente p - 2)              Fp     6.02 us   FpN     3.51 us    1.71x
+  acumulador: 64 fma + reduce        Fp     1.30 us   FpN    393.7 ns    3.30x
+producto por algoritmo (n x n coeficientes)
+  n = 4 Auto                         Fp     1.58 us   FpN    286.8 ns    5.51x
+  n = 4 escolar                      Fp     1.53 us   FpN    278.7 ns    5.49x
+  n = 4 Kronecker                    Fp     1.24 us   FpN    777.0 ns    1.60x
+  n = 8 Auto                         Fp     3.85 us   FpN    659.7 ns    5.83x
+  n = 8 escolar                      Fp     3.84 us   FpN    660.4 ns    5.82x
+  n = 8 Kronecker                    Fp     2.61 us   FpN     1.68 us    1.56x
+  n = 16 Auto                        Fp    10.48 us   FpN     1.94 us    5.40x
+  n = 16 escolar                     Fp   206.08 us   FpN    26.29 us    7.84x
+  n = 16 Karatsuba                   Fp   138.19 us   FpN    25.05 us    5.52x
+  n = 16 Kronecker                   Fp    91.57 us   FpN    66.60 us    1.37x
+  n = 24 Auto                        Fp   330.51 us   FpN    51.59 us    6.41x
+  n = 24 escolar                     Fp   274.68 us   FpN    58.85 us    4.67x
+  n = 24 Karatsuba                   Fp   354.76 us   FpN    58.59 us    6.05x
+  n = 24 Kronecker                   Fp   176.46 us   FpN   107.70 us    1.64x
+  n = 32 Auto                        Fp   223.28 us   FpN    87.29 us    2.56x
+  n = 32 escolar                     Fp   458.16 us   FpN    97.10 us    4.72x
+  n = 32 Karatsuba                   Fp   497.49 us   FpN    88.57 us    5.62x
+  n = 32 Kronecker                   Fp   276.61 us   FpN   141.88 us    1.95x
+  n = 48 Auto                        Fp   534.13 us   FpN   251.35 us    2.13x
+  n = 48 escolar                     Fp     1.52 ms   FpN   201.37 us    7.53x
+  n = 48 Karatsuba                   Fp     1.37 ms   FpN   187.83 us    7.28x
+  n = 48 Kronecker                   Fp   493.80 us   FpN   286.55 us    1.72x
+  n = 64 Auto                        Fp   613.72 us   FpN   336.05 us    1.83x
+  n = 64 escolar                     Fp     1.78 ms   FpN   325.35 us    5.46x
+  n = 64 Karatsuba                   Fp     1.70 ms   FpN   272.75 us    6.22x
+  n = 64 Kronecker                   Fp   518.68 us   FpN   395.74 us    1.31x
+  n = 96 Auto                        Fp   202.79 us   FpN   133.49 us    1.52x
+  n = 96 escolar                     Fp   656.29 us   FpN   145.99 us    4.50x
+  n = 96 Karatsuba                   Fp   652.07 us   FpN    88.59 us    7.36x
+  n = 96 Kronecker                   Fp   107.95 us   FpN    81.44 us    1.33x
+  n = 128 Auto                       Fp   125.43 us   FpN   102.13 us    1.23x
+  n = 128 escolar                    Fp   511.53 us   FpN   117.89 us    4.34x
+  n = 128 Karatsuba                  Fp   509.43 us   FpN    73.98 us    6.89x
+  n = 128 Kronecker                  Fp    85.71 us   FpN    66.99 us    1.28x
+  n = 256 Auto                       Fp   208.84 us   FpN   180.49 us    1.16x
+  n = 256 Karatsuba                  Fp   879.32 us   FpN   201.98 us    4.35x
+  n = 256 Kronecker                  Fp   210.96 us   FpN   177.14 us    1.19x
+  n = 512 Auto                       Fp   559.37 us   FpN   505.05 us    1.11x
+  n = 512 Karatsuba                  Fp    23.77 ms   FpN    11.13 ms    2.13x
+  n = 512 Kronecker                  Fp     8.54 ms   FpN     6.92 ms    1.23x
+  n = 2048 Auto                      Fp    43.24 ms   FpN    32.04 ms    1.35x
+polinomios
+  divmod 2n / n = 16                 Fp   245.49 us   FpN    44.26 us    5.55x
+  gcd n = 16                         Fp   438.00 us   FpN    98.50 us    4.45x
+  gcd_ext n = 16                     Fp     2.04 ms   FpN   493.30 us    4.14x
+  divmod 2n / n = 64                 Fp     2.02 ms   FpN   342.43 us    5.89x
+  gcd n = 64                         Fp     4.52 ms   FpN     1.11 ms    4.09x
+  gcd_ext n = 64                     Fp    25.01 ms   FpN     5.57 ms    4.49x
+  divmod 2n / n = 300                Fp    21.67 ms   FpN     6.69 ms    3.24x
+  gcd n = 300                        Fp   102.98 ms   FpN    20.06 ms    5.13x
+  gcd_ext n = 300                    Fp   131.08 ms   FpN    16.78 ms    7.81x
+  divmod 2n / n = 1000               Fp     6.54 ms   FpN     4.85 ms    1.35x
+  gcd n = 1000                       Fp    52.13 ms   FpN    15.15 ms    3.44x
+  gcd_ext n = 1000                   Fp   294.47 ms   FpN    84.11 ms    3.50x
+  pow_mod x^p, grado 12              Fp     3.06 ms   FpN   564.52 us    5.41x
+  is_irreducible, grado 12           Fp     2.73 ms   FpN   530.18 us    5.14x
+  factor, grado 12                   Fp     2.81 ms   FpN   711.70 us    3.95x
+  pow_mod x^p, grado 32              Fp     8.72 ms   FpN     1.92 ms    4.53x
+  is_irreducible, grado 32           Fp    11.21 ms   FpN     2.42 ms    4.64x
+  factor, grado 32                   Fp    12.80 ms   FpN     3.09 ms    4.14x
+  pow_mod x^p, grado 64              Fp    30.43 ms   FpN     7.39 ms    4.12x

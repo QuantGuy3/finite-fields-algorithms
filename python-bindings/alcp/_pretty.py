@@ -135,6 +135,68 @@ def _separador_producto(estilo: str, nombre_var: str, coeficiente: str) -> str:
     return "·" if len(nombre_var) > 1 or _letras_seguidas(coeficiente) > 1 else ""
 
 
+def _potencia(var: str, estilo: str) -> Callable[[int], str]:
+    """Función ``k -> var^k`` (k >= 1) del estilo dado, elegida una sola vez.
+
+    Hace lo mismo que ``var + exponente(k, estilo)`` con una llamada por
+    término en lugar de dos (el texto de un polinomio largo es un bucle
+    caliente).
+    """
+    if estilo == "unicode":
+        return lambda k: var + str(k).translate(_SUPERINDICES) if k > 1 else var
+    if estilo == "ascii":
+        return lambda k: f"{var}^{k}" if k > 1 else var
+    return lambda k: f"{var}^{{{k}}}" if k > 1 else var
+
+
+class _Terminos:
+    """Texto de los términos ``c·var^k`` de un polinomio.
+
+    ``formato`` es función pura del coeficiente y los coeficientes se repiten
+    mucho (sobre todo en cuerpos pequeños), así que cada valor distinto se
+    formatea una sola vez; lo mismo con el texto «coeficiente + separador» que
+    precede a la potencia de la variable.
+    """
+
+    def __init__(self, nombre_var: str, estilo: str,
+                 formato: Callable[[object], Optional[Coeficiente]]):
+        self.nombre_var = nombre_var
+        self.estilo = estilo
+        self.formato = formato
+        self.potencia = _potencia(variable(nombre_var, estilo), estilo)
+        self.formatos: dict = {}
+        self.prefijos: dict = {}
+
+    def textos(self, coefs: Sequence) -> list:
+        """Textos de los términos no nulos de ``coefs``, por grado descendente."""
+        formatos, prefijos, potencia = self.formatos, self.prefijos, self.potencia
+        partes: list = []
+        agregar = partes.append
+        for k in range(len(coefs) - 1, -1, -1):
+            c = coefs[k]
+            f = formatos[c] if c in formatos else formatos.setdefault(c, self.formato(c))
+            if f is None:
+                continue
+            if k == 0:
+                agregar(f[0])
+            elif f[0] == "1":
+                agregar(potencia(k))
+            else:
+                prefijo = prefijos.get(f)
+                if prefijo is None:
+                    prefijo = self._prefijo(f)
+                agregar(prefijo + potencia(k))
+        return partes
+
+    def _prefijo(self, f: Coeficiente) -> str:
+        """Coeficiente (entre paréntesis si es compuesto) y separador."""
+        texto, compuesto = f
+        sep = _separador_producto(self.estilo, self.nombre_var, texto)
+        base = parentesis(texto, self.estilo) if compuesto else texto
+        prefijo = self.prefijos[f] = base + sep
+        return prefijo
+
+
 def polinomio(coefs: Sequence, nombre_var: str, estilo: str,
               formato: Callable[[object], Optional[Coeficiente]]) -> str:
     """Texto de ``sum(coefs[k]·var^k)`` por grado descendente.
@@ -142,48 +204,7 @@ def polinomio(coefs: Sequence, nombre_var: str, estilo: str,
     ``formato(c)`` devuelve ``(texto, compuesto)`` para un coeficiente no nulo o
     ``None`` si es cero.  El polinomio sin términos se escribe ``0``.
     """
-    var = variable(nombre_var, estilo)
-    # La potencia «var + exponente(k, estilo)» se escribe en línea (una
-    # bifurcación por estilo en vez de dos llamadas por término).
-    unicode_ = estilo == "unicode"
-    ascii_ = estilo == "ascii"
-    tabla = _SUPERINDICES
-    partes = []
-    agregar = partes.append
-    # Cachés locales: ``formato`` es función pura del coeficiente y los
-    # coeficientes se repiten mucho (sobre todo en cuerpos pequeños), así que
-    # cada valor distinto se formatea una sola vez; lo mismo con el texto
-    # «coeficiente + separador» que precede a la potencia de la variable.
-    formatos: dict = {}
-    prefijos: dict = {}
-    for k in range(len(coefs) - 1, -1, -1):
-        c = coefs[k]
-        if c in formatos:
-            f = formatos[c]
-        else:
-            f = formatos[c] = formato(c)
-        if f is None:
-            continue
-        texto = f[0]
-        if k == 0:
-            agregar(texto)
-            continue
-        if k == 1:
-            pot = var
-        elif unicode_:
-            pot = var + str(k).translate(tabla)
-        elif ascii_:
-            pot = f"{var}^{k}"
-        else:
-            pot = f"{var}^{{{k}}}"
-        if texto == "1":
-            agregar(pot)
-        else:
-            prefijo = prefijos.get(f)
-            if prefijo is None:
-                sep = _separador_producto(estilo, nombre_var, texto)
-                prefijo = prefijos[f] = (parentesis(texto, estilo) if f[1] else texto) + sep
-            agregar(prefijo + pot)
+    partes = _Terminos(nombre_var, estilo, formato).textos(coefs)
     return " + ".join(partes) if partes else "0"
 
 
@@ -202,6 +223,27 @@ def nombre_cuerpo(q: int, estilo: str) -> str:
     return f"\\mathbb{{F}}_{{{q}}}" if estilo == "latex" else f"GF({q})"
 
 
+_SEPARADORES_PRODUCTO = {"unicode": " · ", "ascii": " * ", "latex": " \\cdot "}
+
+
+def _factor_unico_simple(factores: Sequence[Tuple[str, bool, int]]) -> bool:
+    """¿Hay un solo factor y con exponente 1?"""
+    return len(factores) == 1 and factores[0][2] == 1
+
+
+def _texto_unidad(unidad: Coeficiente, factores: Sequence, estilo: str) -> str:
+    """La unidad, entre paréntesis si es compuesta y le siguen factores."""
+    texto, compuesta = unidad
+    return parentesis(texto, estilo) if compuesta and factores else texto
+
+
+def _texto_factor(factor: Tuple[str, bool, int], estilo: str) -> str:
+    """``base^e``, con la base entre paréntesis si tiene varios términos."""
+    texto, compuesto, e = factor
+    base = parentesis(texto, estilo) if compuesto else texto
+    return base + exponente(e, estilo)
+
+
 def producto(unidad: Coeficiente, factores: Sequence[Tuple[str, bool, int]],
              estilo: str) -> str:
     """Texto de ``unidad · f1^e1 · f2^e2 ...``.
@@ -209,16 +251,13 @@ def producto(unidad: Coeficiente, factores: Sequence[Tuple[str, bool, int]],
     La unidad 1 se omite si hay factores; los factores con varios términos van
     entre paréntesis salvo que sean lo único que se escribe (``x + 1``).
     """
-    sep = {"unicode": " · ", "ascii": " * ", "latex": " \\cdot "}[estilo]
-    texto_u, compuesta = unidad
+    sep = _SEPARADORES_PRODUCTO[estilo]
+    texto_u = unidad[0]
+    if texto_u == "1" and _factor_unico_simple(factores):
+        return factores[0][0]
     con_unidad = texto_u != "1" or not factores
-    solo = not con_unidad and len(factores) == 1 and factores[0][2] == 1
-    partes = []
-    if con_unidad:
-        partes.append(parentesis(texto_u, estilo) if compuesta and factores else texto_u)
-    for texto, compuesto, e in factores:
-        base = parentesis(texto, estilo) if compuesto and not solo else texto
-        partes.append(base + exponente(e, estilo))
+    partes = [_texto_unidad(unidad, factores, estilo)] if con_unidad else []
+    partes += [_texto_factor(f, estilo) for f in factores]
     return sep.join(partes)
 
 

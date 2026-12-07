@@ -44,6 +44,15 @@
 #else
 #define ALCP_BENCH_FPN 0
 #endif
+// Fase 11: FpN<3> y FpN<4> (p de 129 a 256 bits).  Con --backend auto el
+// grupo fp.p256 usa FpN<4> si la librería contra la que se compila lo tiene
+// (ALCP_FPN_PALABRAS_MAX, que define alcp/fpn.hpp); si no, Fp (GMP) como antes.
+// Los nombres y los checksums no cambian.
+#if ALCP_BENCH_FPN && defined(ALCP_FPN_PALABRAS_MAX)
+#define ALCP_BENCH_FPN34 1
+#else
+#define ALCP_BENCH_FPN34 0
+#endif
 // Fase 7 (propuesta 7): extensiones rápidas FqTab/FqSwar si las cabeceras las
 // tienen.  -DALCP_BENCH_SIN_FQ_RAPIDO vuelve a Fq64 (para medir el «antes»
 // con las mismas cabeceras).
@@ -185,6 +194,14 @@ Fq64::Elem rand_elem(const Fq64& K, Rng& R) { return K.from_index(R.below(K.card
 #if ALCP_BENCH_FPN
 void hash_elem(Hasher& h, const FpN2& K, const FpN2::Elem& e) { h.big(K.to_bigint(e)); }
 FpN2::Elem rand_elem(const FpN2& K, Rng& R) { return K.from_int(R.below(K.characteristic())); }
+#if ALCP_BENCH_FPN34
+template <std::size_t N>
+    requires(N >= 3)
+void hash_elem(Hasher& h, const FpN<N>& K, const typename FpN<N>::Elem& e) { h.big(K.to_bigint(e)); }
+template <std::size_t N>
+    requires(N >= 3)
+typename FpN<N>::Elem rand_elem(const FpN<N>& K, Rng& R) { return K.from_int(R.below(K.characteristic())); }
+#endif
 #endif
 #if ALCP_BENCH_FQ_RAPIDO
 // FqTab: el mismo índice en base p (FqSwar usa las de Fq64, de la que deriva).
@@ -729,6 +746,10 @@ void with_fp(const std::string& tag, const char* p, const std::string& fdesc, Re
 #endif
 #if ALCP_BENCH_FPN
     if (g_backend_auto && FpN2::fits(BigInt(p))) return reg(fp_family_t<FpN2>(tag, p, fdesc));
+#endif
+#if ALCP_BENCH_FPN34
+    if (g_backend_auto && FpN3::fits(BigInt(p))) return reg(fp_family_t<FpN3>(tag, p, fdesc));
+    if (g_backend_auto && FpN4::fits(BigInt(p))) return reg(fp_family_t<FpN4>(tag, p, fdesc));
 #endif
     reg(fp_family_t<Fp>(tag, p, fdesc));
 }

@@ -117,11 +117,8 @@ public:
     // a^k for any integer k (negative -> inverse first; 0^k con k < 0 lanza
     // alcp::division_by_zero).
     Elem pow(const Elem& a, const BigInt& k) const {
-        if (k < 0) {
-            if (a == 0) throw division_by_zero("0 is not invertible in F_p");
-            return powmod(inv(a), -k, p_);
-        }
-        return powmod(a, k, p_);
+        return detail::pow_entero(*this, a, k,
+                                  [this](const Elem& b, const BigInt& e) { return powmod(b, e, p_); });
     }
 
     // --- predicates ---------------------------------------------------------
@@ -141,10 +138,7 @@ public:
     // --- FFT support --------------------------------------------------------
     // Largest k with 2^k | (p - 1): the biggest power-of-two transform F_p can
     // support.  For p = 2 this is 0 (no nontrivial FFT; callers fall back).
-    unsigned long fft_capacity() const {
-        if (p_ == 2) return 0;
-        return v2(p_ - 1);
-    }
+    unsigned long fft_capacity() const { return detail::fft_capacidad(p_); }
 
     // A fixed primitive 2^capacity-th root of unity (computed once, cached).
     const Elem& fft_base_root() const {

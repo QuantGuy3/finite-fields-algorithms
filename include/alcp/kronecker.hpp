@@ -134,6 +134,13 @@ inline Limbs como_limbs(std::uint64_t x) { return {nullptr, x ? 1u : 0u, x}; }
 inline Limbs como_limbs(const alcp::detail::Palabras2& x) {
     return {reinterpret_cast<const limb*>(x.w), x.w[1] ? 2u : (x.w[0] ? 1u : 0u), 0};
 }
+// Fase 11: elemento de FpN<N> con N >= 3 (N palabras contiguas).
+template <std::size_t N>
+inline Limbs como_limbs(const alcp::detail::PalabrasN<N>& x) {
+    std::size_t n = N;
+    while (n > 0 && x.w[n - 1] == 0) --n;
+    return {reinterpret_cast<const limb*>(x.w), n, 0};
+}
 
 }  // namespace detail
 
@@ -510,6 +517,12 @@ std::vector<typename Field::Elem> mul_extension(const Field& K, const typename F
                 std::size_t n = nw;
                 while (n > 1 && t[n - 1] == 0) --n;
                 c = static_cast<std::uint64_t>(mpn_mod_1(t.data(), static_cast<mp_size_t>(n), pw));
+            } else if constexpr (requires { base.reduce_limbs(t.data(), nw); }) {
+                // Fase 14 (extensiones sobre FpN): el hueco se reduce con el
+                // acumulador del cuerpo base, como en mul_primo.  Con FpN<3> y
+                // FpN<4> el hueco vale a·b·R^2 y sale la forma de Montgomery
+                // del coeficiente, que es lo que espera acc_set.
+                c = base.reduce_limbs(t.data(), nw);
             } else {
                 mpz_import(v.get_mpz_t(), nw, -1, sizeof(limb), 0, 0, t.data());
                 mpz_tdiv_r(v.get_mpz_t(), v.get_mpz_t(), p.get_mpz_t());

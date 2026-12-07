@@ -21,6 +21,7 @@
 //      la primera llamada a fft::tables) y la división (mul_no_rng) en frío
 //      no construye tablas.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -28,6 +29,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 using u64 = std::uint64_t;
 using V = std::vector<u64>;
 
@@ -78,12 +80,6 @@ V school(u64 p, const V& A, const V& B) {
     return r;
 }
 
-V aleatorio(const Fp64& K, std::size_t len, bool todo_pm1) {
-    V v(len);
-    for (auto& x : v) x = todo_pm1 ? K.modulus64() - 1 : K.random();
-    return v;
-}
-
 // Longitudes de resultado alrededor de potencias de 2 hasta 2^min(cap, 16).
 std::vector<std::size_t> longitudes(const Fp64& K) {
     std::vector<std::size_t> Ls;
@@ -108,13 +104,13 @@ void test_fp64(const Fp64& K, const char* nombre) {
         }
     };
     for (std::size_t L : longitudes(K)) {
-        for (int modo = 0; modo < 2; ++modo) {  // 0: aleatorio, 1: todo p - 1
+        for (Relleno modo : kRellenos) {
             // Repartos de L + 1 = |A| + |B|: equilibrado, 1/3 y un solo coeficiente.
             const std::size_t repartos[] = {(L + 1) / 2, std::max<std::size_t>(1, (L + 1) / 3), 1};
             for (std::size_t la : repartos) {
                 const std::size_t lb = L + 1 - la;
                 if (lb == 0) continue;
-                const V A = aleatorio(K, la, modo), B = aleatorio(K, lb, modo);
+                const V A = vector_fp64(K, la, modo), B = vector_fp64(K, lb, modo);
                 const V r = fft::convolve(K, A, B);
                 cmp(r, conv_anterior(K, A, B), "producto/anterior", L);
                 cmp(conv_escalar(K, A, B), r, "producto/escalar", L);
@@ -123,7 +119,7 @@ void test_fp64(const Fp64& K, const char* nombre) {
             }
             // Cuadrado (mismo objeto: una sola transformada directa).
             if (L % 2 == 1) {
-                const V A = aleatorio(K, (L + 1) / 2, modo);
+                const V A = vector_fp64(K, (L + 1) / 2, modo);
                 const V r = fft::convolve(K, A, A);
                 const V copia = A;
                 cmp(r, conv_anterior(K, A, copia), "cuadrado/anterior", L);
@@ -152,12 +148,12 @@ void test_fp(const char* primo) {
     int fallos = 0, pruebas = 0;
     for (std::size_t L : {std::size_t(63), std::size_t(64), std::size_t(65), std::size_t(1023),
                           std::size_t(2049), std::size_t(32768)}) {
-        for (int modo = 0; modo < 2; ++modo) {
+        for (Relleno modo : kRellenos) {
             const std::size_t la = (L + 1) / 2, lb = L + 1 - la;
             std::vector<BigInt> A(la), B(lb);
             V a(la), b(lb);
-            for (std::size_t i = 0; i < la; ++i) { A[i] = modo ? K.characteristic() - 1 : K.random(); a[i] = fft::word::to_word(A[i]); }
-            for (std::size_t i = 0; i < lb; ++i) { B[i] = modo ? K.characteristic() - 1 : K.random(); b[i] = fft::word::to_word(B[i]); }
+            for (std::size_t i = 0; i < la; ++i) { A[i] = modo == Relleno::maximo ? K.characteristic() - 1 : K.random(); a[i] = fft::word::to_word(A[i]); }
+            for (std::size_t i = 0; i < lb; ++i) { B[i] = modo == Relleno::maximo ? K.characteristic() - 1 : K.random(); b[i] = fft::word::to_word(B[i]); }
             const V ref = conv_anterior(K64, a, b);
             const V ref2 = conv_anterior(K64, a, a);
             auto words = [](const std::vector<BigInt>& r) {
@@ -179,7 +175,7 @@ void test_transform(const Fp64& K, const char* nombre) {
     bool ok = true;
     for (unsigned k = 0; k <= std::min<unsigned long>(K.fft_capacity(), 6); ++k) {
         const std::size_t n = std::size_t(1) << k;
-        const V a = aleatorio(K, n, false);
+        const V a = vector_fp64(K, n, Relleno::aleatorio);
         // DFT por definición con la raíz de las tablas: g = fwd[1] (n >= 4) o -1.
         const auto& t = fft::tables(K, k);
         const u64 g = n >= 4 ? t.fwd[1] : (n == 2 ? K.modulus64() - 1 : 1);
@@ -224,13 +220,13 @@ void test_generador() {
         //    tablas a mano en otro recién creado: mismo consumo del generador.
         set_seed(4242);
         const Fp64 K1(p);
-        const Poly<Fp64> a(K1, aleatorio(K1, 150, false)), b(K1, aleatorio(K1, 150, false));
+        const Poly<Fp64> a(K1, vector_fp64(K1, 150, Relleno::aleatorio)), b(K1, vector_fp64(K1, 150, Relleno::aleatorio));
         const Poly<Fp64> c = a * b;
         const BigInt r1 = rand_below(BigInt(1000000007));
 
         set_seed(4242);
         const Fp64 K2(p);
-        const Poly<Fp64> a2(K2, aleatorio(K2, 150, false)), b2(K2, aleatorio(K2, 150, false));
+        const Poly<Fp64> a2(K2, vector_fp64(K2, 150, Relleno::aleatorio)), b2(K2, vector_fp64(K2, 150, Relleno::aleatorio));
         if (fft::fft_exponent(K2, 299) >= 0) (void)fft::tables(K2, fft::ceil_log2(299));
         const Poly<Fp64> c2 = a2.mul_school(b2);
         const BigInt r2 = rand_below(BigInt(1000000007));
@@ -241,11 +237,11 @@ void test_generador() {
         //    no construyen tablas ni consumen el generador.
         set_seed(99);
         const Fp64 K3(p);
-        const Poly<Fp64> x(K3, aleatorio(K3, 600, false)), y(K3, aleatorio(K3, 300, false));
+        const Poly<Fp64> x(K3, vector_fp64(K3, 600, Relleno::aleatorio)), y(K3, vector_fp64(K3, 300, Relleno::aleatorio));
         const BigInt s0 = rand_below(BigInt(1000000007));
         set_seed(99);
         const Fp64 K4(p);
-        const Poly<Fp64> x4(K4, aleatorio(K4, 600, false)), y4(K4, aleatorio(K4, 300, false));
+        const Poly<Fp64> x4(K4, vector_fp64(K4, 600, Relleno::aleatorio)), y4(K4, vector_fp64(K4, 300, Relleno::aleatorio));
         const auto qr = x4.divmod(y4);
         const BigInt s1 = rand_below(BigInt(1000000007));
         CHECK_MSG(s0 == s1 && K4.fft_cache_.empty() && qr == x4.divmod_school(y4),

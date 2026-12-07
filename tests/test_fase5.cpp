@@ -16,6 +16,7 @@
 //      grados pequeños (separación fina y cambio de módulo); factor() sigue
 //      reconstruyendo la entrada con factores irreducibles.
 #include "alcp/alcp.hpp"
+#include "apoyo.hpp"
 #include "check.hpp"
 
 #include <cstdio>
@@ -23,6 +24,7 @@
 #include <vector>
 
 using namespace alcp;
+using namespace apoyo;
 
 namespace {
 
@@ -54,16 +56,6 @@ void test_ntt(const Field& K, const char* nombre) {
 // ---------------------------------------------------------------- 2. Euclides
 // Copias de los algoritmos originales, con operaciones de Poly.
 template <class Field>
-Poly<Field> gcd_ref(Poly<Field> a, Poly<Field> b) {
-    while (!b.is_zero()) {
-        Poly<Field> r = a % b;
-        a = std::move(b);
-        b = std::move(r);
-    }
-    return a.is_zero() ? a : a.monic();
-}
-
-template <class Field>
 typename Poly<Field>::ExtGcd gcd_ext_ref(const Poly<Field>& a, const Poly<Field>& b) {
     using P = Poly<Field>;
     const Field& K = a.field();
@@ -82,7 +74,7 @@ typename Poly<Field>::ExtGcd gcd_ext_ref(const Poly<Field>& a, const Poly<Field>
 bool igual(const Poly<Fp64>& a, const Poly<Fp64>& b) {
     using P = Poly<Fp64>;
     const auto e1 = P::gcd_ext_classic(a, b), e2 = gcd_ext_ref(a, b), e3 = P::gcd_ext(a, b);
-    return P::gcd_classic(a, b) == gcd_ref(a, b) && P::gcd(a, b) == gcd_ref(a, b) && e1.g == e2.g &&
+    return P::gcd_classic(a, b) == mcd_clasico(a, b) && P::gcd(a, b) == mcd_clasico(a, b) && e1.g == e2.g &&
            e1.x == e2.x && e1.y == e2.y && e3.g == e2.g && e3.x == e2.x && e3.y == e2.y;
 }
 
@@ -244,5 +236,33 @@ int main() {
     test_ddf(wm61, {40, 80}, 3, "DDF F_(2^61-1)");
     test_ddf(w9, {40, 70}, 3, "DDF F_9");
     test_ddf(g127, {40, 50}, 2, "DDF F_(2^127-1)");
+
+    // NTT multi-limb (p >= 2^62): fft::transform la hace sobre limbs y no en
+    // palabras.  La directa se compara con la DFT por definición (raíz g de
+    // las tablas, como en test_fase7_ntt) y la inversa debe deshacerla.  Al
+    // final, para no cambiar lo que consumen del generador las pruebas
+    // anteriores.
+    {
+        const Fp gold((BigInt(1) << 64) - (BigInt(1) << 32) + 1);
+        test_ntt(gold, "NTT Fp GMP p = 2^64 - 2^32 + 1 (multi-limb)");
+        bool ok = true;
+        for (unsigned k = 1; k <= 6; ++k) {
+            const std::size_t n = std::size_t(1) << k;
+            std::vector<BigInt> a(n);
+            for (auto& x : a) x = gold.random();
+            const auto& t = fft::tables(gold, k);
+            const BigInt g = n >= 4 ? t.fwd[1] : gold.neg(gold.one());
+            std::vector<BigInt> ref(n, gold.zero());
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j)
+                    ref[i] = gold.add(ref[i], gold.mul(a[j], gold.pow(g, BigInt(static_cast<unsigned long>(i * j % n)))));
+            std::vector<BigInt> b = a;
+            fft::transform(gold, b, false);
+            ok = ok && b == ref;
+            fft::transform(gold, b, true);
+            ok = ok && b == a;
+        }
+        CHECK_MSG(ok, "fft::transform multi-limb = DFT por definición (p = 2^64 - 2^32 + 1)");
+    }
     return check::summary("fase5");
 }
