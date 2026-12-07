@@ -142,6 +142,103 @@ inline Limbs como_limbs(const alcp::detail::PalabrasN<N>& x) {
     return {reinterpret_cast<const limb*>(x.w), n, 0};
 }
 
+// Longitud de X[0..n) sin limbs nulos al final (al menos 1): mpn_mul exige el
+// último limb no nulo.
+inline std::size_t largo_real(const limb* X, std::size_t n) {
+    while (n > 1 && X[n - 1] == 0) --n;
+    return n;
+}
+
+// C = A·B, o A^2 si B es nulo, con C de max(na + nb, minimo) + extra limbs.
+// Los limbs nulos de más permiten a tomar leer la palabra siguiente del
+// último hueco sin comprobar el límite (fase 6: el hueco k empieza en el bit
+// k·bits y L·bits puede pasar de 64·(na + nb) cuando los coeficientes altos
+// del producto son pequeños).
+inline std::vector<limb> producto_enteros(const std::vector<limb>& A, const std::vector<limb>* B, std::size_t minimo,
+                                          std::size_t extra) {
+    const std::size_t na = largo_real(A.data(), A.size());
+    const std::size_t nb = B ? largo_real(B->data(), B->size()) : na;
+    std::vector<limb> C(std::max(na + nb, minimo) + extra, 0);
+    if (!B)
+        mpn_sqr(C.data(), A.data(), static_cast<mp_size_t>(na));
+    else if (na >= nb)
+        mpn_mul(C.data(), A.data(), static_cast<mp_size_t>(na), B->data(), static_cast<mp_size_t>(nb));
+    else
+        mpn_mul(C.data(), B->data(), static_cast<mp_size_t>(nb), A.data(), static_cast<mp_size_t>(na));
+    return C;
+}
+
+// Coeficientes x[0..nx) de un cuerpo primo en huecos de bits bits.  Fase 6:
+// en Fp64 cada coeficiente es una palabra y se escribe directamente (poner);
+// en Fp y FpN, sus limbs.
+template <class Elem>
+std::vector<limb> empaquetar_primo(const Elem* x, std::size_t nx, std::size_t bits) {
+    std::vector<limb> X((nx * bits + 63) / 64 + 1, 0);
+    for (std::size_t i = 0; i < nx; ++i) {
+        if constexpr (std::is_same_v<Elem, std::uint64_t>) {
+            poner(X.data(), i * bits, x[i]);
+        } else {
+            auto v = como_limbs(x[i]);
+            escribir(X.data(), i * bits, v.p ? v.p : &v.uno, v.n);
+        }
+    }
+    return X;
+}
+
+// Fase 6 (F_101 y p pequeños en general): los L huecos de C reducidos módulo
+// la palabra p, sin «u128 % p».
+//   * bits <= 64 (cada hueco cabe en una palabra; con p = 101 hasta m < 2^49
+//     coeficientes, con p < 2^30 hasta m < 2^3): se lee el hueco
+//     directamente (tomar) y se reduce con Barrett de 64 bits.
+//   * 64 < bits <= 128: hueco de dos palabras, reducido por trozos (hi mod p
+//     con Barrett y después divq; Barrett64::dos_palabras).
+// El valor de cada hueco es el coeficiente exacto (< 2^bits, sin acarreos
+// entre huecos), así que el resto es el mismo.
+inline std::vector<std::uint64_t> desempaquetar_palabra(const std::vector<limb>& C, std::size_t L, std::size_t bits,
+                                                         std::uint64_t pw) {
+    std::vector<std::uint64_t> r(L);
+    const alcp::detail::Barrett64 red(pw);
+    if (bits <= 64) {
+        const limb mask = mascara(bits);
+        for (std::size_t k = 0; k < L; ++k) r[k] = red(tomar(C.data(), k * bits, mask));
+        return r;
+    }
+    const std::size_t nw = (bits + 63) / 64;
+    std::vector<limb> t(nw);
+    for (std::size_t k = 0; k < L; ++k) {
+        leer(C.data(), C.size(), k * bits, bits, t.data(), nw);
+        if (nw == 2) {
+            r[k] = red.dos_palabras(t[1], t[0]);
+        } else {
+            r[k] = static_cast<std::uint64_t>(mpn_mod_1(t.data(), static_cast<mp_size_t>(largo_real(t.data(), nw)), pw));
+        }
+    }
+    return r;
+}
+
+// Los L huecos de C reducidos en el cuerpo primo K (elementos que no son una palabra).
+template <class Field>
+std::vector<typename Field::Elem> desempaquetar_primo(const Field& K, const std::vector<limb>& C, std::size_t L,
+                                                      std::size_t bits) {
+    std::vector<typename Field::Elem> r(L);
+    const std::size_t nw = (bits + 63) / 64;
+    std::vector<limb> t(nw);
+    BigInt v;
+    for (std::size_t k = 0; k < L; ++k) {
+        leer(C.data(), C.size(), k * bits, bits, t.data(), nw);
+        if constexpr (requires { K.reduce_limbs(t.data(), nw); }) {
+            // Fase 7 (FpN2): cada hueco se reduce con el acumulador de 5
+            // palabras del cuerpo (doble REDC), sin pasar por un mpz.
+            r[k] = K.reduce_limbs(t.data(), nw);
+        } else {
+            mpz_import(v.get_mpz_t(), nw, -1, sizeof(limb), 0, 0, t.data());
+            mpz_tdiv_r(v.get_mpz_t(), v.get_mpz_t(), K.characteristic().get_mpz_t());
+            r[k] = v;
+        }
+    }
+    return r;
+}
+
 }  // namespace detail
 
 // Producto de a[0..na) y b[0..nb) (na, nb >= 1) en el cuerpo PRIMO K, cuyos
@@ -150,99 +247,18 @@ inline Limbs como_limbs(const alcp::detail::PalabrasN<N>& x) {
 template <class Field>
 std::vector<typename Field::Elem> mul_primo(const Field& K, const typename Field::Elem* a, std::size_t na,
                                             const typename Field::Elem* b, std::size_t nb) {
-    using Elem = typename Field::Elem;
-    const BigInt& p = K.characteristic();
     const std::size_t m = std::min(na, nb);
     // Cota de cada coeficiente del producto: m·(p-1)^2 < 2^bits.
     const std::size_t bits = detail::bits_hueco(K, m);
     const std::size_t L = na + nb - 1;
     const bool cuadrado = (a == b && na == nb);
-    const std::size_t la = (na * bits + 63) / 64 + 1, lb = cuadrado ? 0 : (nb * bits + 63) / 64 + 1;
-    std::vector<limb> A(la, 0), B(lb, 0);
-    // Fase 6: en Fp64 cada coeficiente es una palabra y se escribe directamente
-    // (detail::poner); en Fp, sus limbs.
-    auto empaquetar = [&](const Elem* x, std::size_t nx, limb* X) {
-        for (std::size_t i = 0; i < nx; ++i) {
-            if constexpr (std::is_same_v<Elem, std::uint64_t>) {
-                detail::poner(X, i * bits, x[i]);
-            } else {
-                auto v = detail::como_limbs(x[i]);
-                detail::escribir(X, i * bits, v.p ? v.p : &v.uno, v.n);
-            }
-        }
-    };
-    empaquetar(a, na, A.data());
-    if (!cuadrado) empaquetar(b, nb, B.data());
-    // Longitudes reales (sin limbs nulos al final; mpn_mul exige el último no nulo).
-    std::size_t na_l = la, nb_l = cuadrado ? la : lb;
-    while (na_l > 1 && A[na_l - 1] == 0) --na_l;
-    const limb* Bp = cuadrado ? A.data() : B.data();
-    while (nb_l > 1 && Bp[nb_l - 1] == 0) --nb_l;
-    // Fase 6: dos limbs nulos de más al final, para que detail::tomar pueda leer
-    // la palabra siguiente del último hueco sin comprobar el límite (el hueco
-    // k empieza en el bit k·bits y L·bits puede pasar de 64·(na_l + nb_l)
-    // cuando los coeficientes altos del producto son pequeños).
-    std::vector<limb> C(std::max(na_l + nb_l, (L * bits + 63) / 64) + 2, 0);
-    if (cuadrado)
-        mpn_sqr(C.data(), A.data(), static_cast<mp_size_t>(na_l));
-    else if (na_l >= nb_l)
-        mpn_mul(C.data(), A.data(), static_cast<mp_size_t>(na_l), Bp, static_cast<mp_size_t>(nb_l));
+    const std::vector<limb> A = detail::empaquetar_primo(a, na, bits);
+    const std::vector<limb> B = cuadrado ? std::vector<limb>{} : detail::empaquetar_primo(b, nb, bits);
+    const std::vector<limb> C = detail::producto_enteros(A, cuadrado ? nullptr : &B, (L * bits + 63) / 64, 2);
+    if constexpr (std::is_same_v<typename Field::Elem, std::uint64_t>)
+        return detail::desempaquetar_palabra(C, L, bits, detail::palabra(K.characteristic()));
     else
-        mpn_mul(C.data(), Bp, static_cast<mp_size_t>(nb_l), A.data(), static_cast<mp_size_t>(na_l));
-
-    std::vector<Elem> r(L);
-    const std::size_t nw = (bits + 63) / 64;
-    std::vector<limb> t(nw);
-    if constexpr (std::is_same_v<Elem, std::uint64_t>) {
-        const std::uint64_t pw = detail::palabra(p);
-        // Fase 6 (F_101 y p pequeños en general): sin «u128 % p».
-        //   * bits <= 64 (cada hueco cabe en una palabra; con p = 101 hasta
-        //     m < 2^49 coeficientes, con p < 2^30 hasta m < 2^3): se lee el
-        //     hueco directamente (tomar) y se reduce con Barrett de 64 bits.
-        //   * 64 < bits <= 128: hueco de dos palabras, reducido por trozos
-        //     (hi mod p con Barrett y después divq; Barrett64::dos_palabras).
-        // El valor de cada hueco es el coeficiente exacto (< 2^bits, sin
-        // acarreos entre huecos), así que el resto es el mismo que antes.
-        const alcp::detail::Barrett64 red(pw);
-        if (bits <= 64) {
-            const limb mask = detail::mascara(bits);
-            for (std::size_t k = 0; k < L; ++k) r[k] = red(detail::tomar(C.data(), k * bits, mask));
-            return r;
-        }
-        if (nw == 2) {
-            for (std::size_t k = 0; k < L; ++k) {
-                detail::leer(C.data(), C.size(), k * bits, bits, t.data(), nw);
-                r[k] = red.dos_palabras(t[1], t[0]);
-            }
-            return r;
-        }
-        limb pl = pw;
-        std::vector<limb> q(nw);
-        for (std::size_t k = 0; k < L; ++k) {
-            detail::leer(C.data(), C.size(), k * bits, bits, t.data(), nw);
-            std::size_t n = nw;
-            while (n > 1 && t[n - 1] == 0) --n;
-            r[k] = static_cast<std::uint64_t>(mpn_mod_1(t.data(), static_cast<mp_size_t>(n), pl));
-        }
-        return r;
-    } else if constexpr (requires { K.reduce_limbs(t.data(), nw); }) {
-        // Fase 7 (FpN2): cada hueco se reduce con el acumulador de 5 palabras
-        // del cuerpo (doble REDC), sin pasar por un mpz.  Mismo resto exacto.
-        for (std::size_t k = 0; k < L; ++k) {
-            detail::leer(C.data(), C.size(), k * bits, bits, t.data(), nw);
-            r[k] = K.reduce_limbs(t.data(), nw);
-        }
-        return r;
-    } else {
-        BigInt v;
-        for (std::size_t k = 0; k < L; ++k) {
-            detail::leer(C.data(), C.size(), k * bits, bits, t.data(), nw);
-            mpz_import(v.get_mpz_t(), nw, -1, sizeof(limb), 0, 0, t.data());
-            mpz_tdiv_r(v.get_mpz_t(), v.get_mpz_t(), p.get_mpz_t());
-            r[k] = v;
-        }
-        return r;
-    }
+        return detail::desempaquetar_primo(K, C, L, bits);
 }
 
 // Fase 8 (FqSwar, F_(3^30) en grado 200): Kronecker con huecos de 16 bits y
@@ -264,29 +280,18 @@ std::vector<typename Field::Elem> mul_extension16(const Field& K, const typename
     const std::size_t e = K.extension_degree();
     const std::size_t W = K.palabras_bloque16();  // ceil((2e-1)/4)
     const std::size_t L = na + nb - 1;
-    auto empaquetar = [&](const Elem* x, std::size_t nx, std::vector<limb>& X) {
-        X.assign(nx * W + 1, 0);
+    auto empaquetar = [&](const Elem* x, std::size_t nx) {
+        std::vector<limb> X(nx * W + 1, 0);
         for (std::size_t i = 0; i < nx; ++i) {
             limb* D = X.data() + i * W;
             for (std::size_t j = 0; j < e; ++j) D[j >> 2] |= static_cast<limb>(x[i][j]) << (16 * (j & 3));
         }
+        return X;
     };
-    std::vector<limb> A, B;
     const bool cuadrado = (a == b && na == nb);
-    empaquetar(a, na, A);
-    if (!cuadrado) empaquetar(b, nb, B);
-    std::size_t na_l = A.size();
-    while (na_l > 1 && A[na_l - 1] == 0) --na_l;
-    const std::vector<limb>& Bv = cuadrado ? A : B;
-    std::size_t nb_l = Bv.size();
-    while (nb_l > 1 && Bv[nb_l - 1] == 0) --nb_l;
-    std::vector<limb> C(std::max(na_l + nb_l, L * W) + 1, 0);
-    if (cuadrado)
-        mpn_sqr(C.data(), A.data(), static_cast<mp_size_t>(na_l));
-    else if (na_l >= nb_l)
-        mpn_mul(C.data(), A.data(), static_cast<mp_size_t>(na_l), Bv.data(), static_cast<mp_size_t>(nb_l));
-    else
-        mpn_mul(C.data(), Bv.data(), static_cast<mp_size_t>(nb_l), A.data(), static_cast<mp_size_t>(na_l));
+    const std::vector<limb> A = empaquetar(a, na);
+    const std::vector<limb> B = cuadrado ? std::vector<limb>{} : empaquetar(b, nb);
+    const std::vector<limb> C = detail::producto_enteros(A, cuadrado ? nullptr : &B, L * W, 1);
     std::vector<Elem> r;
     r.reserve(L);
     // reducir_bloque16 solo lee los huecos 0..2e-2 del bloque (sin escribir):
@@ -327,6 +332,56 @@ struct CampoNTT {
     }
 };
 
+#if ALCP_NTT_AVX2
+namespace detail {
+template <class Field>
+std::vector<typename Field::Elem> ntt_swar_avx2(const Field& K, const FFTTables<std::uint64_t>& tabla,
+                                                const typename Field::Elem* a, std::size_t na,
+                                                const typename Field::Elem* b, std::size_t nb, std::size_t n) {
+    using Elem = typename Field::Elem;
+    const std::size_t e = K.extension_degree();
+    const std::size_t S = 2 * e - 1;
+    const std::size_t L = na + nb - 1;
+    const bool cuadrado = (a == b && na == nb);
+    const auto* tp = &tabla;
+    std::vector<Elem> r;
+    r.reserve(L);
+    // La convolución de fft::detail::convolve_word (camino AVX2 de 32
+    // bits), pero siempre en este hilo: con estos tamaños (2^12..2^16)
+    // lanzar el hilo de std::async para la segunda transformada costaba
+    // más que la transformada (medido con carga: F_(3^30), grado 50, 155
+    // frente a 478 µs).  Mismas transformadas, mismo resultado.
+    using u32 = std::uint32_t;
+    const auto& T = tp->word.w32;
+    const std::uint64_t P = tp->word.p;
+    auto empaquetar32 = [&](const Elem* x, std::size_t nx, std::vector<u32>& X) {
+        X.assign(n, 0);
+        for (std::size_t i = 0; i < nx; ++i)
+            for (std::size_t j = 0; j < e; ++j) X[i * S + j] = static_cast<u32>(x[i][j]);
+    };
+    std::vector<u32> wa, wb;
+    empaquetar32(a, na, wa);
+    fft::word::avx2::dif(T, wa.data(), n);
+    if (cuadrado) {
+        fft::word::avx2::punto(T, wa.data(), wa.data(), n);
+    } else {
+        empaquetar32(b, nb, wb);
+        fft::word::avx2::dif(T, wb.data(), n);
+        fft::word::avx2::punto(T, wa.data(), wb.data(), n);
+    }
+    fft::word::avx2::dit(T, wa.data(), n);
+    // [0, 4P) -> [0, P), como convolve_word: el coeficiente exacto.
+    std::vector<std::uint64_t> s(S);
+    for (std::size_t i = 0; i < L; ++i) {
+        for (std::size_t j = 0; j < S; ++j)
+            s[j] = fft::word::red(fft::word::red(wa[i * S + j], 2 * P), P);
+        r.push_back(K.reducir_carriles(s.data()));
+    }
+    return r;
+}
+}  // namespace detail
+#endif
+
 // Fase 8 (FqSwar): la misma sustitución en dos niveles (bloques de S = 2e-1
 // huecos), pero el producto de los dos vectores de huecos se hace con la NTT
 // en palabras de Fp64 (AVX2 de 32 bits si se puede) módulo 998244353 en lugar
@@ -352,40 +407,7 @@ std::vector<typename Field::Elem> mul_extension_ntt(const Field& K, const typena
     std::vector<Elem> r;
     r.reserve(L);
 #if ALCP_NTT_AVX2
-    if (tp->word.w32.p != 0) {
-        // La convolución de fft::detail::convolve_word (camino AVX2 de 32
-        // bits), pero siempre en este hilo: con estos tamaños (2^12..2^16)
-        // lanzar el hilo de std::async para la segunda transformada costaba
-        // más que la transformada (medido con carga: F_(3^30), grado 50, 155
-        // frente a 478 µs).  Mismas transformadas, mismo resultado.
-        using u32 = std::uint32_t;
-        const auto& T = tp->word.w32;
-        const std::uint64_t P = tp->word.p;
-        auto empaquetar32 = [&](const Elem* x, std::size_t nx, std::vector<u32>& X) {
-            X.assign(n, 0);
-            for (std::size_t i = 0; i < nx; ++i)
-                for (std::size_t j = 0; j < e; ++j) X[i * S + j] = static_cast<u32>(x[i][j]);
-        };
-        std::vector<u32> wa, wb;
-        empaquetar32(a, na, wa);
-        fft::word::avx2::dif(T, wa.data(), n);
-        if (cuadrado) {
-            fft::word::avx2::punto(T, wa.data(), wa.data(), n);
-        } else {
-            empaquetar32(b, nb, wb);
-            fft::word::avx2::dif(T, wb.data(), n);
-            fft::word::avx2::punto(T, wa.data(), wb.data(), n);
-        }
-        fft::word::avx2::dit(T, wa.data(), n);
-        // [0, 4P) -> [0, P), como convolve_word: el coeficiente exacto.
-        std::vector<std::uint64_t> s(S);
-        for (std::size_t i = 0; i < L; ++i) {
-            for (std::size_t j = 0; j < S; ++j)
-                s[j] = fft::word::red(fft::word::red(wa[i * S + j], 2 * P), P);
-            r.push_back(K.reducir_carriles(s.data()));
-        }
-        return r;
-    }
+    if (tp->word.w32.p != 0) return detail::ntt_swar_avx2(K, *tp, a, na, b, nb, n);
 #endif
     // Sin AVX2 (o sin optimización): la convolución de la librería.
     auto empaquetar = [&](const Elem* x, std::size_t nx) {
@@ -404,20 +426,128 @@ std::vector<typename Field::Elem> mul_extension_ntt(const Field& K, const typena
     return r;
 }
 
+// ¿Usa mul_extension la NTT (mul_extension_ntt) en FqSwar?  Producto grande y
+// no muy desequilibrado (CampoNTT::kMinHuecos y kMinM), huecos de 29 bits como
+// mucho y transformada dentro de la capacidad de 998244353.
+template <class Field>
+bool conviene_ntt_swar(const Field& K, std::size_t na, std::size_t nb, std::size_t m) {
+    const std::size_t huecos = (na + nb - 1) * (2 * K.extension_degree() - 1);
+    return huecos >= CampoNTT::kMinHuecos && m >= CampoNTT::kMinM && K.bits_justos(m) <= 29 &&
+           fft::ceil_log2(huecos) <= CampoNTT::kCapacidad;
+}
+
+namespace detail {
+
+// Coeficientes x[0..nx) de una extensión de grado e: bloques de 2e-1 huecos
+// de bits bits, con los e coeficientes de cada elemento al principio.
+template <class Elem>
+std::vector<limb> empaquetar_extension(const Elem* x, std::size_t nx, std::size_t e, std::size_t bits) {
+    const std::size_t bloque = 2 * e - 1;
+    std::vector<limb> X((nx * bloque * bits + 63) / 64 + 1, 0);
+    for (std::size_t i = 0; i < nx; ++i)
+        for (std::size_t j = 0; j < e; ++j) {
+            auto v = como_limbs(x[i][j]);
+            if (v.n) escribir(X.data(), (i * bloque + j) * bits, v.p ? v.p : &v.uno, v.n);
+        }
+    return X;
+}
+
+// FqSwar: cada hueco (<= 62 bits) se lee con una máscara, sin reducirlo: la
+// reducción del cuerpo (reducir_carriles) reduce módulo p y módulo g.
+template <class Field>
+std::vector<typename Field::Elem> desempaquetar_carriles(const Field& K, const std::vector<limb>& C, std::size_t L,
+                                                         std::size_t bloque, std::size_t bits) {
+    std::vector<typename Field::Elem> r;
+    r.reserve(L);
+    const limb mask = mascara(bits);
+    std::vector<std::uint64_t> s(bloque);
+    for (std::size_t k = 0; k < L; ++k) {
+        const std::size_t b0 = k * bloque * bits;
+        for (std::size_t j = 0; j < bloque; ++j) s[j] = tomar(C.data(), b0 + j * bits, mask);
+        r.push_back(K.reducir_carriles(s.data()));
+    }
+    return r;
+}
+
+// Fase 6, Fq64 con huecos de <= 64 bits (F_(3^30): 18 bits en grado
+// 200; F_256: 16-24 bits): cada hueco se lee directamente en su
+// acumulador de Fp64 (u128) SIN reducirlo módulo p.  El acumulador es
+// una suma sin reducir por definición y acc_reduce de FqT reduce módulo
+// p (Fp64::acc_reduce acepta cualquier valor de 128 bits) y módulo g,
+// así que el elemento resultante es el mismo; se ahorran la lectura
+// genérica (leer) y el mpn_mod_1 de cada hueco.
+template <class Field>
+std::vector<typename Field::Elem> desempaquetar_extension_palabra(const Field& K, const std::vector<limb>& C,
+                                                                  std::size_t L, std::size_t bloque, std::size_t bits) {
+    std::vector<typename Field::Elem> r;
+    r.reserve(L);
+    typename Field::Acc acc;
+    const limb mask = mascara(bits);
+    for (std::size_t k = 0; k < L; ++k) {
+        K.acc_clear(acc);
+        const std::size_t b0 = k * bloque * bits;
+        for (std::size_t j = 0; j < bloque; ++j) acc[j] = tomar(C.data(), b0 + j * bits, mask);
+        r.push_back(K.acc_reduce(acc));
+    }
+    return r;
+}
+
+// Un hueco t[0..nw) reducido en el cuerpo base.
+template <class Base>
+typename Base::Elem reducir_hueco(const Base& base, std::vector<limb>& t, std::size_t nw, BigInt& v) {
+    const BigInt& p = base.characteristic();
+    if constexpr (std::is_same_v<typename Base::Elem, std::uint64_t>) {
+        return static_cast<std::uint64_t>(
+            mpn_mod_1(t.data(), static_cast<mp_size_t>(largo_real(t.data(), nw)), static_cast<limb>(palabra(p))));
+    } else if constexpr (requires { base.reduce_limbs(t.data(), nw); }) {
+        // Fase 14 (extensiones sobre FpN): el hueco se reduce con el
+        // acumulador del cuerpo base, como en mul_primo.  Con FpN<3> y
+        // FpN<4> el hueco vale a·b·R^2 y sale la forma de Montgomery
+        // del coeficiente, que es lo que espera acc_set.
+        return base.reduce_limbs(t.data(), nw);
+    } else {
+        mpz_import(v.get_mpz_t(), nw, -1, sizeof(limb), 0, 0, t.data());
+        mpz_tdiv_r(v.get_mpz_t(), v.get_mpz_t(), p.get_mpz_t());
+        return v;
+    }
+}
+
+// Los L bloques de C reducidos en la extensión K (sin gancho de carriles).
+template <class Field>
+std::vector<typename Field::Elem> desempaquetar_extension(const Field& K, const std::vector<limb>& C, std::size_t L,
+                                                          std::size_t bloque, std::size_t bits) {
+    if constexpr (std::is_same_v<std::decay_t<decltype(K.base_field())>, alcp::Fp64>) {
+        if (bits <= 64) return desempaquetar_extension_palabra(K, C, L, bloque, bits);
+    }
+    const auto& base = K.base_field();
+    std::vector<typename Field::Elem> r;
+    r.reserve(L);
+    typename Field::Acc acc;
+    const std::size_t nw = (bits + 63) / 64;
+    std::vector<limb> t(nw);
+    BigInt v;
+    for (std::size_t k = 0; k < L; ++k) {
+        K.acc_clear(acc);
+        for (std::size_t j = 0; j < bloque; ++j) {
+            leer(C.data(), C.size(), (k * bloque + j) * bits, bits, t.data(), nw);
+            base.acc_set(acc[j], reducir_hueco(base, t, nw, v));
+        }
+        r.push_back(K.acc_reduce(acc));
+    }
+    return r;
+}
+
+}  // namespace detail
+
 // Producto de a[0..na) y b[0..nb) en la EXTENSIÓN K = F_p[t]/(g) de grado e
 // (FqT): Kronecker en dos niveles, bloques de 2e-1 huecos por coeficiente.
 template <class Field>
     requires Extension<Field>
 std::vector<typename Field::Elem> mul_extension(const Field& K, const typename Field::Elem* a, std::size_t na,
                                                 const typename Field::Elem* b, std::size_t nb) {
-    using Elem = typename Field::Elem;
-    const auto& base = K.base_field();
-    using BaseElem = typename std::decay_t<decltype(base)>::Elem;
     const std::size_t e = K.extension_degree();
-    const std::size_t bloque = 2 * e - 1;
-    const BigInt& p = K.characteristic();
     const std::size_t m = std::min(na, nb) * e;
-    std::size_t bits = detail::bits_hueco(base, m);
+    std::size_t bits = detail::bits_hueco(K.base_field(), m);
     // Fase 7: un cuerpo con el gancho de reducción de bloques (FqSwar,
     // fq_swar.hpp) reduce cada bloque de 2e-1 huecos de 64 bits él mismo
     // (fase 8: reducir_carriles; antes reducir_huecos, en cascada).  Con
@@ -435,105 +565,23 @@ std::vector<typename Field::Elem> mul_extension(const Field& K, const typename F
     // 2·bitlen(p-1) + bitlen(m) + 1.  Cada hueco sigue siendo el coeficiente
     // exacto, sin acarreos.
     if constexpr (kGanchoHuecos) {
-        const std::size_t huecos = (na + nb - 1) * bloque;
-        if (huecos >= CampoNTT::kMinHuecos && m >= CampoNTT::kMinM && K.bits_justos(m) <= 29 &&
-            fft::ceil_log2(huecos) <= CampoNTT::kCapacidad)
-            return mul_extension_ntt(K, a, na, b, nb);
+        if (conviene_ntt_swar(K, na, nb, m)) return mul_extension_ntt(K, a, na, b, nb);
         if (K.kronecker16(m)) return mul_extension16(K, a, na, b, nb);
         bits = K.bits_justos(m);
         if (bits > 62) return mul_extension(K.como_fq64(), a, na, b, nb);
     }
+    const std::size_t bloque = 2 * e - 1;
     const std::size_t L = na + nb - 1;
-    auto empaquetar = [&](const Elem* x, std::size_t nx, std::vector<limb>& X) {
-        X.assign((nx * bloque * bits + 63) / 64 + 1, 0);
-        for (std::size_t i = 0; i < nx; ++i)
-            for (std::size_t j = 0; j < e; ++j) {
-                auto v = detail::como_limbs(x[i][j]);
-                if (v.n) detail::escribir(X.data(), (i * bloque + j) * bits, v.p ? v.p : &v.uno, v.n);
-            }
-    };
-    std::vector<limb> A, B;
     const bool cuadrado = (a == b && na == nb);
-    empaquetar(a, na, A);
-    if (!cuadrado) empaquetar(b, nb, B);
-    std::size_t na_l = A.size();
-    while (na_l > 1 && A[na_l - 1] == 0) --na_l;
-    const std::vector<limb>& Bv = cuadrado ? A : B;
-    std::size_t nb_l = Bv.size();
-    while (nb_l > 1 && Bv[nb_l - 1] == 0) --nb_l;
-    // Dos limbs nulos de más para detail::tomar (ver mul_primo; fase 6).
-    std::vector<limb> C(std::max(na_l + nb_l, (L * bloque * bits + 63) / 64) + 2, 0);
-    if (cuadrado)
-        mpn_sqr(C.data(), A.data(), static_cast<mp_size_t>(na_l));
-    else if (na_l >= nb_l)
-        mpn_mul(C.data(), A.data(), static_cast<mp_size_t>(na_l), Bv.data(), static_cast<mp_size_t>(nb_l));
+    const std::vector<limb> A = detail::empaquetar_extension(a, na, e, bits);
+    const std::vector<limb> B = cuadrado ? std::vector<limb>{} : detail::empaquetar_extension(b, nb, e, bits);
+    // Dos limbs nulos de más para detail::tomar (ver producto_enteros; fase 6).
+    const std::vector<limb> C =
+        detail::producto_enteros(A, cuadrado ? nullptr : &B, (L * bloque * bits + 63) / 64, 2);
+    if constexpr (kGanchoHuecos)
+        return detail::desempaquetar_carriles(K, C, L, bloque, bits);
     else
-        mpn_mul(C.data(), Bv.data(), static_cast<mp_size_t>(nb_l), A.data(), static_cast<mp_size_t>(na_l));
-
-    std::vector<Elem> r;
-    r.reserve(L);
-    if constexpr (kGanchoHuecos) {
-        // Cada hueco (<= 62 bits) se lee con una máscara, sin reducirlo: la
-        // reducción del cuerpo reduce módulo p y módulo g.
-        const limb mask = detail::mascara(bits);
-        std::vector<std::uint64_t> s(bloque);
-        for (std::size_t k = 0; k < L; ++k) {
-            const std::size_t b0 = k * bloque * bits;
-            for (std::size_t j = 0; j < bloque; ++j) s[j] = detail::tomar(C.data(), b0 + j * bits, mask);
-            r.push_back(K.reducir_carriles(s.data()));
-        }
-        return r;
-    } else {
-    typename Field::Acc acc;
-    if constexpr (std::is_same_v<std::decay_t<decltype(base)>, alcp::Fp64>) {
-        // Fase 6, Fq64 con huecos de <= 64 bits (F_(3^30): 18 bits en grado
-        // 200; F_256: 16-24 bits): cada hueco se lee directamente en su
-        // acumulador de Fp64 (u128) SIN reducirlo módulo p.  El acumulador es
-        // una suma sin reducir por definición y acc_reduce de FqT reduce módulo
-        // p (Fp64::acc_reduce acepta cualquier valor de 128 bits) y módulo g,
-        // así que el elemento resultante es el mismo; se ahorran la lectura
-        // genérica (leer) y el mpn_mod_1 de cada hueco.
-        if (bits <= 64) {
-            const limb mask = detail::mascara(bits);
-            for (std::size_t k = 0; k < L; ++k) {
-                K.acc_clear(acc);
-                const std::size_t b0 = k * bloque * bits;
-                for (std::size_t j = 0; j < bloque; ++j) acc[j] = detail::tomar(C.data(), b0 + j * bits, mask);
-                r.push_back(K.acc_reduce(acc));
-            }
-            return r;
-        }
-    }
-    const std::size_t nw = (bits + 63) / 64;
-    std::vector<limb> t(nw);
-    BigInt v;
-    const limb pw = static_cast<limb>(detail::palabra(p));  // solo se usa si p cabe en una palabra
-    for (std::size_t k = 0; k < L; ++k) {
-        K.acc_clear(acc);
-        for (std::size_t j = 0; j < bloque; ++j) {
-            detail::leer(C.data(), C.size(), (k * bloque + j) * bits, bits, t.data(), nw);
-            BaseElem c;
-            if constexpr (std::is_same_v<BaseElem, std::uint64_t>) {
-                std::size_t n = nw;
-                while (n > 1 && t[n - 1] == 0) --n;
-                c = static_cast<std::uint64_t>(mpn_mod_1(t.data(), static_cast<mp_size_t>(n), pw));
-            } else if constexpr (requires { base.reduce_limbs(t.data(), nw); }) {
-                // Fase 14 (extensiones sobre FpN): el hueco se reduce con el
-                // acumulador del cuerpo base, como en mul_primo.  Con FpN<3> y
-                // FpN<4> el hueco vale a·b·R^2 y sale la forma de Montgomery
-                // del coeficiente, que es lo que espera acc_set.
-                c = base.reduce_limbs(t.data(), nw);
-            } else {
-                mpz_import(v.get_mpz_t(), nw, -1, sizeof(limb), 0, 0, t.data());
-                mpz_tdiv_r(v.get_mpz_t(), v.get_mpz_t(), p.get_mpz_t());
-                c = v;
-            }
-            base.acc_set(acc[j], c);
-        }
-        r.push_back(K.acc_reduce(acc));
-    }
-    return r;
-    }  // if constexpr (kGanchoHuecos)
+        return detail::desempaquetar_extension(K, C, L, bloque, bits);
 }
 
 }  // namespace alcp::ks

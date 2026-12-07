@@ -307,8 +307,26 @@ Puertas de ub-mode sobre la rama integrada, antes de publicar la versión 1.1.0.
     lambdas);
   - el resto, cubiertas al 100 % y con CC de 10 a 34: despachadores (`Poly::mul`,
     `prefer_newton`, `umbral_hgcd`) y núcleos calientes (`mul_extension`, `resto`,
-    `convolve_word`, `FqTab::construir`). Partirlas exige medir el rendimiento de cada
-    cambio; queda pendiente.
+    `convolve_word`, `FqTab::construir`).
+- **CRAP ≥ 10 partido (rama `refactor/crap`, 7-dic-2026):** como CRAP ≥ CC, se partieron
+  todas las funciones propias con CC ≥ 10; ninguna queda por encima de 9 (las lambdas cuentan
+  dentro de su función). Diez commits, de `5c89e40` a `95b2fe2`. Cómo se probó:
+  - pins byte a byte contra las cabeceras de `main` (mismos resultados y mismo consumo del
+    generador), en perfil portable y `-march=native`: políticas de despacho, tablas FFT,
+    convolución, Kronecker, productos de `Poly`, mcd/DDF/factorización y `FpN::pow` con
+    `toeplitz_divmod`;
+  - `build.py tests` tras cada commit;
+  - la suite intercalada frente a `main`: 1,003x y 1,002x de media global en dos pasadas,
+    con todos los checksums iguales.
+- **Trampa de rendimiento al partir:** sacar un bucle caliente a una función aparte puede
+  cambiar cómo lo compila GCC aunque el bucle sea idéntico. `mul_school64` (1000 × 1000 en
+  F_7) pasó de 306 a unos 500 µs, y la suite no lo veía porque solo mide grados 64 y 512.
+  Se arregló con `[[gnu::always_inline]]` en todos los núcleos escolares separados. Los
+  escenarios que aún salen por debajo de 0,95x en la suite (`fp.p7.elem_pow`,
+  `fast.p7.toeplitz_divmod`, `fq.q7e4.mul_school.d128`) no se reproducen en programas
+  aislados, o su código no cambió: son efectos de colocación del código en la unidad de
+  compilación grande (con `-falign-functions=64 -falign-loops=64` desaparece la diferencia
+  de `elem_pow`).
 - **CRAP en Python:** ninguna función del paquete `alcp` llega a 10; la mayor es 9.
 - **Mutantes** (mutator falla en Windows al borrar sus trabajadores, así que se aplicaron con
   un script sobre una copia, con los mismos sitios que da `mutator --scan`):
@@ -328,7 +346,9 @@ Puertas de ub-mode sobre la rama integrada, antes de publicar la versión 1.1.0.
 
 ## Pendiente
 
-- Partir las funciones C++ con CRAP ≥ 10 (ver «Puertas de calidad»), midiendo el rendimiento.
+- Integrar `refactor/crap` en `main` (ver «Puertas de calidad»).
+- Añadir a la suite un producto escolar de grado ~1000, para que detecte regresiones como
+  la de `mul_school64`.
 - Mutar el resto del paquete Python y otras cabeceras C++.
 - La suite `run_bench.py` en el Zen 3 frente a `cf91b5b`.
 - Repetir enchufado la recalibración del Zen 3 (se hizo en batería) y la calibración del

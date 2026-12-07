@@ -311,10 +311,8 @@ std::pair<Poly<Field>, Poly<Field>> toeplitz_divmod(const Field& K, const Poly<F
     const auto& G = g.coeffs();
     const int d = m - n;
 
-    std::vector<Elem> f_rev(m + 1, K.zero()), g_rev(n + 1, K.zero());
-    for (int i = 0; i <= m; ++i) f_rev[m - i] = F[i];
-    for (int j = 0; j <= n; ++j) g_rev[n - j] = G[j];
-
+    const std::vector<Elem> f_rev(F.rbegin(), F.rend());
+    const std::vector<Elem> g_rev(G.rbegin(), G.rend());
     Elem g0_inv = K.inv(g_rev[0]);
     std::vector<Elem> q_hat(d + 1, K.zero());
     for (int i = 0; i <= d; ++i) {
@@ -323,8 +321,7 @@ std::pair<Poly<Field>, Poly<Field>> toeplitz_divmod(const Field& K, const Poly<F
         for (int j = 1; j <= jmax; ++j) s = K.add(s, K.mul(g_rev[j], q_hat[i - j]));
         q_hat[i] = K.mul(K.sub(f_rev[i], s), g0_inv);
     }
-    std::vector<Elem> q_coeffs(d + 1, K.zero());
-    for (int k = 0; k <= d; ++k) q_coeffs[k] = q_hat[d - k];
+    std::vector<Elem> q_coeffs(q_hat.rbegin(), q_hat.rend());
 
     Poly<Field> q(K, q_coeffs);
     Poly<Field> r = f - g * q;
