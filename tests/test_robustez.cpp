@@ -205,6 +205,37 @@ static void test_mismo_cuerpo() {
     CHECK_THROWS(std::invalid_argument, q1.compose(q3));
 }
 
+// Reservas de detail::fields_match para tipos de cuerpo de terceros: todos los
+// de alcp definen same_field, así que solo se ejercitan con tipos mínimos.
+namespace reserva {
+struct ConIgualdad {  // sin same_field: se compara con operator==
+    int p;
+    bool operator==(const ConIgualdad&) const = default;
+};
+struct SinIgualdad {  // ni same_field ni operator==: solo igual a sí mismo
+    int p;
+};
+}  // namespace reserva
+
+static void test_reservas_de_cuerpo() {
+    using alcp::detail::bits_entre;
+    using alcp::detail::fields_match;
+    const reserva::ConIgualdad a{7}, b{7}, c{11};
+    CHECK(fields_match(a, a));
+    CHECK(fields_match(a, b));
+    CHECK(!fields_match(a, c));
+    const reserva::SinIgualdad s{7}, t{7};
+    CHECK(fields_match(s, s));
+    CHECK(!fields_match(s, t));
+
+    // bits_entre exige p > 0, aunque el rango admita 0 bits.
+    CHECK(!bits_entre(BigInt(0), 0, 64));
+    CHECK(!bits_entre(BigInt(-5), 0, 64));
+    CHECK(bits_entre(BigInt(5), 3, 3));
+    CHECK(!bits_entre(BigInt(5), 4, 64));
+    CHECK(!bits_entre(BigInt(5), 1, 2));
+}
+
 // ----------------------------------------------------------------------------
 // 3. prime_power_factor
 // ----------------------------------------------------------------------------
@@ -653,6 +684,7 @@ int main() {
     test_orden_canonico();
     test_evaluar_componer();
     test_concepto_y_temporales();
+    test_reservas_de_cuerpo();
 
     std::printf("test_robustez: %.0f ms\n", ms_since(t0));
     return check::summary("robustez");
