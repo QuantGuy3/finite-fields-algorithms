@@ -236,5 +236,33 @@ int main() {
     test_ddf(wm61, {40, 80}, 3, "DDF F_(2^61-1)");
     test_ddf(w9, {40, 70}, 3, "DDF F_9");
     test_ddf(g127, {40, 50}, 2, "DDF F_(2^127-1)");
+
+    // NTT multi-limb (p >= 2^62): fft::transform la hace sobre limbs y no en
+    // palabras.  La directa se compara con la DFT por definición (raíz g de
+    // las tablas, como en test_fase7_ntt) y la inversa debe deshacerla.  Al
+    // final, para no cambiar lo que consumen del generador las pruebas
+    // anteriores.
+    {
+        const Fp gold((BigInt(1) << 64) - (BigInt(1) << 32) + 1);
+        test_ntt(gold, "NTT Fp GMP p = 2^64 - 2^32 + 1 (multi-limb)");
+        bool ok = true;
+        for (unsigned k = 1; k <= 6; ++k) {
+            const std::size_t n = std::size_t(1) << k;
+            std::vector<BigInt> a(n);
+            for (auto& x : a) x = gold.random();
+            const auto& t = fft::tables(gold, k);
+            const BigInt g = n >= 4 ? t.fwd[1] : gold.neg(gold.one());
+            std::vector<BigInt> ref(n, gold.zero());
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j)
+                    ref[i] = gold.add(ref[i], gold.mul(a[j], gold.pow(g, BigInt(static_cast<unsigned long>(i * j % n)))));
+            std::vector<BigInt> b = a;
+            fft::transform(gold, b, false);
+            ok = ok && b == ref;
+            fft::transform(gold, b, true);
+            ok = ok && b == a;
+        }
+        CHECK_MSG(ok, "fft::transform multi-limb = DFT por definición (p = 2^64 - 2^32 + 1)");
+    }
     return check::summary("fase5");
 }
