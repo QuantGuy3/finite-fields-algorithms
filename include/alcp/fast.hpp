@@ -294,23 +294,6 @@ std::vector<typename Field::Elem> toeplitz_upper_inverse(const Field& K, std::si
     return toeplitz_lower_inverse(K, n, a);
 }
 
-// Sistema de Toeplitz triangular inferior: los d + 1 primeros coeficientes
-// q con g_rev * q = f_rev (g_rev[0] invertible, n = grado de g).
-template <class Field>
-std::vector<typename Field::Elem> toeplitz_resuelve(const Field& K, const std::vector<typename Field::Elem>& f_rev,
-                                                    const std::vector<typename Field::Elem>& g_rev, int d, int n) {
-    using Elem = typename Field::Elem;
-    const Elem g0_inv = K.inv(g_rev[0]);
-    std::vector<Elem> q_hat(d + 1, K.zero());
-    for (int i = 0; i <= d; ++i) {
-        Elem s = K.zero();
-        const int jmax = std::min(i, n);
-        for (int j = 1; j <= jmax; ++j) s = K.add(s, K.mul(g_rev[j], q_hat[i - j]));
-        q_hat[i] = K.mul(K.sub(f_rev[i], s), g0_inv);
-    }
-    return q_hat;
-}
-
 // Euclidean division f = g*q + r reformulated as a lower-triangular Toeplitz
 // system for the reversed coefficients (port of fp_x_divmod/fq_x_divmod).
 template <class Field>
@@ -330,7 +313,14 @@ std::pair<Poly<Field>, Poly<Field>> toeplitz_divmod(const Field& K, const Poly<F
 
     const std::vector<Elem> f_rev(F.rbegin(), F.rend());
     const std::vector<Elem> g_rev(G.rbegin(), G.rend());
-    std::vector<Elem> q_hat = toeplitz_resuelve(K, f_rev, g_rev, d, n);
+    Elem g0_inv = K.inv(g_rev[0]);
+    std::vector<Elem> q_hat(d + 1, K.zero());
+    for (int i = 0; i <= d; ++i) {
+        Elem s = K.zero();
+        int jmax = std::min(i, n);
+        for (int j = 1; j <= jmax; ++j) s = K.add(s, K.mul(g_rev[j], q_hat[i - j]));
+        q_hat[i] = K.mul(K.sub(f_rev[i], s), g0_inv);
+    }
     std::vector<Elem> q_coeffs(q_hat.rbegin(), q_hat.rend());
 
     Poly<Field> q(K, q_coeffs);

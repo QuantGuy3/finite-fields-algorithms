@@ -1399,7 +1399,7 @@ public:
     }
 
     // cuadrado_escolar de Fp64 con acumuladores de 64 bits (acc64_cabe(na)).
-    Poly cuadrado_escolar64() const {
+    [[gnu::always_inline]] Poly cuadrado_escolar64() const {
         const std::size_t na = c_.size();
         std::vector<std::uint64_t> acc(2 * na - 1, 0);
         const bool dos = K_->modulus64() == 2;
@@ -1416,7 +1416,7 @@ public:
     }
 
     // Los acumuladores de 64 bits de Fp64, reducidos.
-    Poly reduce64(const std::vector<std::uint64_t>& acc) const {
+    [[gnu::always_inline]] Poly reduce64(const std::vector<std::uint64_t>& acc) const {
         std::vector<Elem> r(acc.size());
         for (std::size_t k = 0; k < acc.size(); ++k) r[k] = K_->reduce64(acc[k]);
         return Poly(*K_, std::move(r));
@@ -1446,7 +1446,7 @@ public:
     }
 
     // mul_school de Fp64 con acumuladores de 64 bits.
-    Poly mul_school64(const Poly& o) const {
+    [[gnu::always_inline]] Poly mul_school64(const Poly& o) const {
         const std::size_t na = c_.size(), nb = o.c_.size();
         std::vector<std::uint64_t> acc(na + nb - 1, 0);
         for (std::size_t i = 0; i < na; ++i) {
@@ -1461,7 +1461,7 @@ public:
     // Mismo doble bucle, con reducción perezosa: cada coeficiente del producto
     // acumula sus productos c_i·o_j sin reducir y se reduce una sola vez al
     // final (ganchos opcionales del cuerpo, field.hpp).
-    Poly mul_school_perezoso(const Poly& o) const
+    [[gnu::always_inline]] Poly mul_school_perezoso(const Poly& o) const
         requires LazyAccumulation<Field>
     {
         const std::size_t L = c_.size() + o.c_.size() - 1;
@@ -1475,7 +1475,7 @@ public:
 
     // Cuerpos sin acumulación perezosa: ninguno de la librería.  Aquí no se
     // aprovecha la simetría del cuadrado: no hay cuerpo con que probarlo.
-    Poly mul_school_generico(const Poly& o) const {
+    [[gnu::always_inline]] Poly mul_school_generico(const Poly& o) const {
         std::vector<Elem> r(c_.size() + o.c_.size() - 1, K_->zero());
         for (std::size_t i = 0; i < c_.size(); ++i) {
             if (K_->is_zero(c_[i])) continue;
@@ -1553,7 +1553,7 @@ public:
     }
 
     // divmod_school_inv de Fp64 con acumuladores de 64 bits.
-    std::pair<Poly, Poly> divmod_school64(const Poly& o, const Elem& inv_lead) const {
+    [[gnu::always_inline]] std::pair<Poly, Poly> divmod_school64(const Poly& o, const Elem& inv_lead) const {
         const int db = o.degree();
         const std::size_t nr = c_.size();
         std::vector<std::uint64_t> acc(c_.begin(), c_.end());
@@ -1578,7 +1578,7 @@ public:
     // (-factor)·o_j, que es lo mismo módulo p) y solo se reduce el coeficiente
     // principal cuando hace falta leerlo.  El término j = db no se acumula: el
     // algoritmo lo anula exactamente y ese coeficiente ya no se vuelve a leer.
-    std::pair<Poly, Poly> divmod_school_perezoso(const Poly& o, const Elem& inv_lead) const
+    [[gnu::always_inline]] std::pair<Poly, Poly> divmod_school_perezoso(const Poly& o, const Elem& inv_lead) const
         requires LazyAccumulation<Field>
     {
         const int db = o.degree();
@@ -1602,7 +1602,7 @@ public:
     }
 
     // Cuerpos sin acumulación perezosa: la división escolar original.
-    std::pair<Poly, Poly> divmod_school_generico(const Poly& o, const Elem& inv_lead) const {
+    [[gnu::always_inline]] std::pair<Poly, Poly> divmod_school_generico(const Poly& o, const Elem& inv_lead) const {
         const int db = o.degree();
         std::vector<Elem> r = c_;  // working remainder
         std::vector<Elem> q(degree() - db + 1, K_->zero());
@@ -2937,7 +2937,7 @@ public:
         }
 
         // combina de Fp64 con acumuladores de 64 bits (n: longitud del resultado).
-        Poly combina64(const Field& K, const Elem* c, std::size_t cnt, std::size_t n) const {
+        [[gnu::always_inline]] Poly combina64(const Field& K, const Elem* c, std::size_t cnt, std::size_t n) const {
             std::vector<std::uint64_t> s(n, 0);
             for (std::size_t i = 0; i < cnt; ++i) {
                 const std::uint64_t ci = c[i];
@@ -2951,7 +2951,7 @@ public:
         }
 
         // combina con acumulación perezosa.
-        Poly combina_perezosa(const Field& K, const Elem* c, std::size_t cnt, std::size_t n) const
+        [[gnu::always_inline]] Poly combina_perezosa(const Field& K, const Elem* c, std::size_t cnt, std::size_t n) const
             requires LazyAccumulation<Field>
         {
             std::vector<typename Field::Acc> s(n);
@@ -2968,7 +2968,7 @@ public:
         }
 
         // combina en cuerpos sin acumulación perezosa.
-        Poly combina_generica(const Field& K, const Elem* c, std::size_t cnt, std::size_t n) const {
+        [[gnu::always_inline]] Poly combina_generica(const Field& K, const Elem* c, std::size_t cnt, std::size_t n) const {
             std::vector<Elem> r(n, K.zero());
             for (std::size_t i = 0; i < cnt; ++i) {
                 const Elem& ci = c[i];
@@ -4858,7 +4858,7 @@ private:
     }
 
     // xL + xH, con xL = x[0..nL) y xH = x[m..m+nH), recortado.
-    static std::vector<Elem> suma_mitades(const Field& K, const Elem* x, std::size_t nL, std::size_t nH,
+    [[gnu::always_inline]] static std::vector<Elem> suma_mitades(const Field& K, const Elem* x, std::size_t nL, std::size_t nH,
                                           std::size_t m) {
         if (nH > 0) return add_views(K, x, nL, x + m, nH);
         return std::vector<Elem>(x, x + nL);
@@ -4866,7 +4866,7 @@ private:
 
     // z0 + (z1 - z0 - z2)·x^m + z2·x^{2m}, de longitud L.  z1 se corrige en
     // sitio y se recorta; el resultado reutiliza el vector de z0.
-    static std::vector<Elem> recombina(const Field& K, std::vector<Elem> z0, std::vector<Elem> z1,
+    [[gnu::always_inline]] static std::vector<Elem> recombina(const Field& K, std::vector<Elem> z0, std::vector<Elem> z1,
                                        const std::vector<Elem>& z2, std::size_t m, std::size_t L) {
         const std::size_t n1 = std::max({z1.size(), z0.size(), z2.size()});
         z1.resize(n1, K.zero());

@@ -132,7 +132,7 @@ template <class F, class Fma>
 
 // Los k primeros acumuladores, reducidos.
 template <class F>
-inline std::vector<typename F::Elem> reduce_acc(const F& K, typename F::Acc* acc, std::size_t k) {
+[[gnu::always_inline]] inline std::vector<typename F::Elem> reduce_acc(const F& K, typename F::Acc* acc, std::size_t k) {
     std::vector<typename F::Elem> r;
     r.reserve(k);
     for (std::size_t i = 0; i < k; ++i) r.push_back(K.acc_reduce(acc[i]));
