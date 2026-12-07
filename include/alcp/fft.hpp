@@ -239,6 +239,39 @@ void build_tables(FFTTables<Elem>& t, u64 p) {
     w.p = p;
 }
 
+// Una etapa (bloques de len) de mariposas perezosas de Harvey: entrada y
+// salida en [0, 4p); ver transform.
+[[gnu::always_inline]] inline void etapa_harvey(u64* a, std::size_t n, std::size_t len, const u64* tw_all,
+                                                const u64* ts_all, u64 p) {
+    const u64 p2 = 2 * p;
+    const std::size_t half = len >> 1;
+    const u64* tw = tw_all + (half - 1);
+    const u64* ts = ts_all + (half - 1);
+    for (std::size_t i = 0; i < n; i += len) {
+        u64* x = a + i;
+        u64* y = a + i + half;
+        for (std::size_t j = 0; j < half; ++j) {
+            u64 u = x[j];
+            u -= p2 & (0 - static_cast<u64>(u >= p2));  // u en [0, 2p)
+            const u64 q = static_cast<u64>((static_cast<u128>(ts[j]) * y[j]) >> 64);
+            const u64 v = tw[j] * y[j] - q * p;          // v ≡ w·y, en [0, 2p)
+            x[j] = u + v;
+            y[j] = u - v + p2;
+        }
+    }
+}
+
+// a[0..n) de [0, 4p) a [0, p), sin saltos.
+[[gnu::always_inline]] inline void normaliza_4p(u64* a, std::size_t n, u64 p) {
+    const u64 p2 = 2 * p;
+    for (std::size_t i = 0; i < n; ++i) {
+        u64 z = a[i];
+        z -= p2 & (0 - static_cast<u64>(z >= p2));
+        z -= p & (0 - static_cast<u64>(z >= p));
+        a[i] = z;
+    }
+}
+
 // Transformada en sitio sobre a[0..n) (n = 2^k, valores en [0, p)).
 template <class Elem>
 void transform(const FFTTables<Elem>& t, u64* a, std::size_t n, bool inverse) {
@@ -262,35 +295,12 @@ void transform(const FFTTables<Elem>& t, u64* a, std::size_t n, bool inverse) {
     // La aritmética es la misma módulo p: solo cambia el representante
     // intermedio, y al final se normaliza a [0, p).  El resultado es idéntico
     // bit a bit al de la versión anterior.
-    const u64 p2 = 2 * p;
-    for (std::size_t len = 2; len <= n; len <<= 1) {
-        const std::size_t half = len >> 1;
-        const u64* tw = tw_all + (half - 1);
-        const u64* ts = ts_all + (half - 1);
-        for (std::size_t i = 0; i < n; i += len) {
-            u64* x = a + i;
-            u64* y = a + i + half;
-            for (std::size_t j = 0; j < half; ++j) {
-                u64 u = x[j];
-                u -= p2 & (0 - static_cast<u64>(u >= p2));  // u en [0, 2p)
-                const u64 q = static_cast<u64>((static_cast<u128>(ts[j]) * y[j]) >> 64);
-                const u64 v = tw[j] * y[j] - q * p;          // v ≡ w·y, en [0, 2p)
-                x[j] = u + v;
-                y[j] = u - v + p2;
-            }
-        }
-    }
-
+    for (std::size_t len = 2; len <= n; len <<= 1) etapa_harvey(a, n, len, tw_all, ts_all, p);
     if (inverse) {
         // mul_shoup admite cualquier entrada < 2^64 y devuelve [0, p).
         for (std::size_t i = 0; i < n; ++i) a[i] = mul_shoup(W.inv_n, W.inv_n_sh, a[i], p);
     } else {
-        for (std::size_t i = 0; i < n; ++i) {
-            u64 z = a[i];
-            z -= p2 & (0 - static_cast<u64>(z >= p2));
-            z -= p & (0 - static_cast<u64>(z >= p));
-            a[i] = z;
-        }
+        normaliza_4p(a, n, p);
     }
 }
 
@@ -709,6 +719,16 @@ void build_tables(FFTTables<Elem>& t, const BigInt& P) {
     L.N = N;
 }
 
+// Mariposa multi-limb: (x, y) <- (x + w·y, x - w·y) módulo p; v es espacio de trabajo.
+[[gnu::always_inline]] inline void mariposa(Ctx& C, u64* x, u64* y, const u64* w, u64* v, mp_size_t sz) {
+    C.mul_mont(v, y, w);                              // v = w·y
+    if (mpn_sub_n(C.mp(y), C.mp(x), C.mp(v), sz))     // y = x - v
+        mpn_add_n(C.mp(y), C.mp(y), C.mp(C.p), sz);
+    if (mpn_add_n(C.mp(x), C.mp(x), C.mp(v), sz) ||   // x = x + v
+        mpn_cmp(C.mp(x), C.mp(C.p), sz) >= 0)
+        mpn_sub_n(C.mp(x), C.mp(x), C.mp(C.p), sz);
+}
+
 // Transformada en sitio sobre a[0..n·N) (valores en [0, p)).
 template <class Elem>
 void transform(const FFTTables<Elem>& t, Ctx& C, u64* a, std::size_t n, bool inverse) {
@@ -725,14 +745,7 @@ void transform(const FFTTables<Elem>& t, Ctx& C, u64* a, std::size_t n, bool inv
         const u64* tw = tw_all + (half - 1) * N;
         for (std::size_t i = 0; i < n; i += len) {
             for (std::size_t j = 0; j < half; ++j) {
-                u64* x = a + (i + j) * N;
-                u64* y = a + (i + j + half) * N;
-                C.mul_mont(v, y, tw + j * N);                     // v = w·y
-                if (mpn_sub_n(C.mp(y), C.mp(x), C.mp(v), sz))     // y = x - v
-                    mpn_add_n(C.mp(y), C.mp(y), C.mp(C.p), sz);
-                if (mpn_add_n(C.mp(x), C.mp(x), C.mp(v), sz) ||   // x = x + v
-                    mpn_cmp(C.mp(x), C.mp(C.p), sz) >= 0)
-                    mpn_sub_n(C.mp(x), C.mp(x), C.mp(C.p), sz);
+                mariposa(C, a + (i + j) * N, a + (i + j + half) * N, tw + j * N, v, sz);
             }
         }
     }
@@ -1036,6 +1049,45 @@ void butterflies(const Field& K, typename Field::Elem* a, std::size_t n,
     }
 }
 
+// F_p con GMP: la misma transformada en palabras de máquina o multi-limb, si
+// las tablas la tienen.  Devuelve false si no (camino genérico).
+template <class Elem>
+bool transform_fp(const FFTTables<Elem>& t, std::vector<Elem>& a, bool inverse) {
+    const std::size_t n = a.size();
+    if (t.word.p != 0) {
+        std::vector<word::u64> w(n);
+        for (std::size_t i = 0; i < n; ++i) w[i] = word::to_word(a[i]);
+        word::transform(t, w.data(), n, inverse);
+        for (std::size_t i = 0; i < n; ++i) word::set_word(a[i], w[i]);
+        return true;
+    }
+    if (t.limb.N == 0) return false;
+    const std::size_t N = t.limb.N;
+    limb::Ctx C(t.limb);
+    std::vector<limb::u64> w(n * N);
+    for (std::size_t i = 0; i < n; ++i) limb::to_limbs(a[i], w.data() + i * N, N);
+    limb::transform(t, C, w.data(), n, inverse);
+    for (std::size_t i = 0; i < n; ++i) limb::from_limbs(a[i], w.data() + i * N, N);
+    return true;
+}
+
+// Camino genérico: permutación de inversión de bits (precalculada en las
+// tablas), mariposas con K.mul y, en la inversa, el factor n^{-1}.
+template <class Field>
+void transform_generica(const Field& K, const FFTTables<typename Field::Elem>& t,
+                        std::vector<typename Field::Elem>& a, bool inverse) {
+    const std::size_t n = a.size();
+    for (const auto& [i, j] : t.swaps) std::swap(a[i], a[j]);
+    if (!inverse) {
+        butterflies(K, a.data(), n, t.fwd_st, t.fwd);
+        return;
+    }
+    butterflies(K, a.data(), n, t.inv_st, t.inv);
+    par::parallel_for(n, 2 * kParChunk<typename Field::Elem>, [&](std::size_t lo, std::size_t hi) {
+        for (std::size_t i = lo; i < hi; ++i) a[i] = K.mul(a[i], t.inv_n);
+    });
+}
+
 }  // namespace detail
 
 // In-place iterative radix-2 DIT transform of `a` (size must be 2^k).
@@ -1065,35 +1117,9 @@ void transform(const Field& K, std::vector<typename Field::Elem>& a, bool invers
         // F_p con GMP (palabras o multi-limb) y camino genérico.  Va en el
         // else para que no se instancie para Fp64.
         if constexpr (std::is_same_v<Field, Fp>) {
-            if (t.word.p != 0) {  // misma transformada, en palabras de máquina
-                std::vector<word::u64> w(n);
-                for (std::size_t i = 0; i < n; ++i) w[i] = word::to_word(a[i]);
-                word::transform(t, w.data(), n, inverse);
-                for (std::size_t i = 0; i < n; ++i) word::set_word(a[i], w[i]);
-                return;
-            }
-            if (t.limb.N != 0) {  // misma transformada, multi-limb
-                const std::size_t N = t.limb.N;
-                limb::Ctx C(t.limb);
-                std::vector<limb::u64> w(n * N);
-                for (std::size_t i = 0; i < n; ++i) limb::to_limbs(a[i], w.data() + i * N, N);
-                limb::transform(t, C, w.data(), n, inverse);
-                for (std::size_t i = 0; i < n; ++i) limb::from_limbs(a[i], w.data() + i * N, N);
-                return;
-            }
+            if (detail::transform_fp(t, a, inverse)) return;
         }
-
-        // Bit-reversal permutation (precalculada en las tablas).
-        for (const auto& [i, j] : t.swaps) std::swap(a[i], a[j]);
-
-        if (inverse) detail::butterflies(K, a.data(), n, t.inv_st, t.inv);
-        else         detail::butterflies(K, a.data(), n, t.fwd_st, t.fwd);
-
-        if (inverse)
-            par::parallel_for(n, 2 * detail::kParChunk<typename Field::Elem>,
-                              [&](std::size_t lo, std::size_t hi) {
-                                  for (std::size_t i = lo; i < hi; ++i) a[i] = K.mul(a[i], t.inv_n);
-                              });
+        detail::transform_generica(K, t, a, inverse);
     }
 }
 
@@ -1154,92 +1180,93 @@ inline constexpr std::size_t kParBaratoMin = std::size_t(1) << 12;
 
 namespace detail {
 
-// Convolución por el camino en palabras de máquina (tablas t con t.word.p != 0;
-// A y B no vacíos; n = 2^k >= L = |A| + |B| - 1).  Mismo esquema que el camino
-// genérico: transformar A y B, producto punto a punto, transformada inversa.
-// Se convierte una vez a la entrada y una vez a la salida (identidad si el
-// elemento ya es una palabra, Fp64).
+// Ejecuta directa(wa) y directa(wb).  Las dos transformadas directas son
+// independientes: con en_paralelo, la de wb va en otro hilo (las tablas ya
+// existen).
+template <class V, class Directa>
+void dos_directas(V& wa, V& wb, bool en_paralelo, const Directa& directa) {
+    if (en_paralelo) {
+        auto fb = std::async(std::launch::async, [&] { directa(wb.data()); });
+        directa(wa.data());
+        fb.get();
+    } else {
+        directa(wa.data());
+        directa(wb.data());
+    }
+}
+
+// X en n palabras de tipo U (el resto, ceros).
+template <class U, class Elem>
+std::vector<U> a_palabras(const std::vector<Elem>& X, std::size_t n) {
+    std::vector<U> w(n, 0);
+    for (std::size_t i = 0; i < X.size(); ++i) w[i] = static_cast<U>(word::to_word(X[i]));
+    return w;
+}
+
+// Los L primeros coeficientes de w, de [0, 4p) a [0, p).
+template <class Elem, class U>
+std::vector<Elem> desde_palabras_4p(const std::vector<U>& w, std::size_t L, word::u64 p) {
+    std::vector<Elem> out(L);
+    for (std::size_t i = 0; i < L; ++i) word::set_word(out[i], word::red(word::red(w[i], 2 * p), p));
+    return out;
+}
+
+#if ALCP_NTT_AVX2
+// Fase 7: el esquema en 8 carriles de 32 bits (p < 2^30, n >= 16 y CPU con
+// AVX2: si no, w32.p == 0).  Ver «Convolución AVX2».
 template <class Elem>
-std::vector<Elem> convolve_word(const FFTTables<Elem>& t, const std::vector<Elem>& A,
-                                const std::vector<Elem>& B, std::size_t n, std::size_t L) {
+std::vector<Elem> convolve_word32(const Word32NTTTables& T, const std::vector<Elem>& A, const std::vector<Elem>& B,
+                                  std::size_t n, std::size_t L, word::u64 p) {
+    using u32 = std::uint32_t;
+    std::vector<u32> wa = a_palabras<u32>(A, n);
+    if (&A == &B) {  // cuadrado: una sola transformada directa
+        word::avx2::dif(T, wa.data(), n);
+        word::avx2::punto(T, wa.data(), wa.data(), n);
+    } else {
+        std::vector<u32> wb = a_palabras<u32>(B, n);
+        dos_directas(wa, wb, n >= kParWord32Min && par::max_threads() > 1,
+                     [&](u32* x) { word::avx2::dif(T, x, n); });
+        word::avx2::punto(T, wa.data(), wb.data(), n);
+    }
+    word::avx2::dit(T, wa.data(), n);
+    return desde_palabras_4p<Elem>(wa, L, p);
+}
+#endif
+
+// Fase 7: directa DIF radix 4, producto de Montgomery con n^{-1} e inversa DIT
+// radix 4, sin permutaciones (ver «Convolución radix 4»).  Solo hacen falta
+// los L primeros coeficientes: se normalizan al copiar.
+template <class Elem>
+std::vector<Elem> convolve_word_r4(const WordNTTTables& W, const std::vector<Elem>& A, const std::vector<Elem>& B,
+                                   std::size_t n, std::size_t L) {
+    using word::u64;
+    std::vector<u64> wa = a_palabras<u64>(A, n);
+    if (&A == &B) {  // cuadrado: una sola transformada directa
+        word::dif_r4(W, wa.data(), n);
+        for (std::size_t i = 0; i < n; ++i) wa[i] = word::mul_mont_n(W, wa[i], wa[i]);
+    } else {
+        std::vector<u64> wb = a_palabras<u64>(B, n);
+        dos_directas(wa, wb, n >= kParWordMin && par::max_threads() > 1, [&](u64* x) { word::dif_r4(W, x, n); });
+        for (std::size_t i = 0; i < n; ++i) wa[i] = word::mul_mont_n(W, wa[i], wb[i]);
+    }
+    word::dit_r4(W, wa.data(), n);
+    return desde_palabras_4p<Elem>(wa, L, W.p);
+}
+
+// Radix 2 con permutación (p = 2: sin constantes de Montgomery).
+template <class Elem>
+std::vector<Elem> convolve_word_r2(const FFTTables<Elem>& t, const std::vector<Elem>& A, const std::vector<Elem>& B,
+                                   std::size_t n, std::size_t L) {
     using word::u64;
     const u64 p = t.word.p;
-#if ALCP_NTT_AVX2
-    if (t.word.w32.p != 0) {
-        // Fase 7: el mismo esquema en 8 carriles de 32 bits (p < 2^30, n >= 16
-        // y CPU con AVX2: si no, w32.p == 0).  Ver «Convolución AVX2».
-        using u32 = std::uint32_t;
-        const Word32NTTTables& T = t.word.w32;
-        std::vector<u32> wa(n, 0);
-        for (std::size_t i = 0; i < A.size(); ++i) wa[i] = static_cast<u32>(word::to_word(A[i]));
-        if (&A == &B) {  // cuadrado: una sola transformada directa
-            word::avx2::dif(T, wa.data(), n);
-            word::avx2::punto(T, wa.data(), wa.data(), n);
-        } else {
-            std::vector<u32> wb(n, 0);
-            for (std::size_t i = 0; i < B.size(); ++i) wb[i] = static_cast<u32>(word::to_word(B[i]));
-            if (n >= kParWord32Min && par::max_threads() > 1) {
-                auto fb = std::async(std::launch::async, [&] { word::avx2::dif(T, wb.data(), n); });
-                word::avx2::dif(T, wa.data(), n);
-                fb.get();
-            } else {
-                word::avx2::dif(T, wa.data(), n);
-                word::avx2::dif(T, wb.data(), n);
-            }
-            word::avx2::punto(T, wa.data(), wb.data(), n);
-        }
-        word::avx2::dit(T, wa.data(), n);
-        // [0, 4p) -> [0, p) al copiar los L coeficientes del resultado.
-        std::vector<Elem> out(L);
-        for (std::size_t i = 0; i < L; ++i) word::set_word(out[i], word::red(word::red(wa[i], 2 * p), p));
-        return out;
-    }
-#endif
-    std::vector<u64> wa(n, 0);
-    for (std::size_t i = 0; i < A.size(); ++i) wa[i] = word::to_word(A[i]);
-    if (t.word.pinv != 0) {
-        // Fase 7: directa DIF radix 4, producto de Montgomery con n^{-1} e
-        // inversa DIT radix 4, sin permutaciones (ver «Convolución radix 4»).
-        const WordNTTTables& W = t.word;
-        if (&A == &B) {  // cuadrado: una sola transformada directa
-            word::dif_r4(W, wa.data(), n);
-            for (std::size_t i = 0; i < n; ++i) wa[i] = word::mul_mont_n(W, wa[i], wa[i]);
-        } else {
-            std::vector<u64> wb(n, 0);
-            for (std::size_t i = 0; i < B.size(); ++i) wb[i] = word::to_word(B[i]);
-            if (n >= kParWordMin && par::max_threads() > 1) {
-                auto fb = std::async(std::launch::async, [&] { word::dif_r4(W, wb.data(), n); });
-                word::dif_r4(W, wa.data(), n);
-                fb.get();
-            } else {
-                word::dif_r4(W, wa.data(), n);
-                word::dif_r4(W, wb.data(), n);
-            }
-            for (std::size_t i = 0; i < n; ++i) wa[i] = word::mul_mont_n(W, wa[i], wb[i]);
-        }
-        word::dit_r4(W, wa.data(), n);
-        // Solo hacen falta los L primeros coeficientes: se normalizan al copiar.
-        std::vector<Elem> out(L);
-        for (std::size_t i = 0; i < L; ++i) word::set_word(out[i], word::red(word::red(wa[i], 2 * p), p));
-        return out;
-    }
+    std::vector<u64> wa = a_palabras<u64>(A, n);
     if (&A == &B) {  // cuadrado: una sola transformada directa
         word::transform(t, wa.data(), n, false);
         for (std::size_t i = 0; i < n; ++i) wa[i] = word::mul_mod(wa[i], wa[i], p);
     } else {
-        std::vector<u64> wb(n, 0);
-        for (std::size_t i = 0; i < B.size(); ++i) wb[i] = word::to_word(B[i]);
-        // Las dos transformadas directas son independientes: con n
-        // grande, la de B va en otro hilo (las tablas ya existen).
-        if (n >= kParWordMin && par::max_threads() > 1) {
-            auto fb = std::async(std::launch::async,
-                                 [&] { word::transform(t, wb.data(), n, false); });
-            word::transform(t, wa.data(), n, false);
-            fb.get();
-        } else {
-            word::transform(t, wa.data(), n, false);
-            word::transform(t, wb.data(), n, false);
-        }
+        std::vector<u64> wb = a_palabras<u64>(B, n);
+        dos_directas(wa, wb, n >= kParWordMin && par::max_threads() > 1,
+                     [&](u64* x) { word::transform(t, x, n, false); });
         for (std::size_t i = 0; i < n; ++i) wa[i] = word::mul_mod(wa[i], wb[i], p);
     }
     word::transform(t, wa.data(), n, true);
@@ -1248,125 +1275,166 @@ std::vector<Elem> convolve_word(const FFTTables<Elem>& t, const std::vector<Elem
     return out;
 }
 
+// Convolución por el camino en palabras de máquina (tablas t con t.word.p != 0;
+// A y B no vacíos; n = 2^k >= L = |A| + |B| - 1).  Mismo esquema que el camino
+// genérico: transformar A y B, producto punto a punto, transformada inversa.
+// Se convierte una vez a la entrada y una vez a la salida (identidad si el
+// elemento ya es una palabra, Fp64).
+template <class Elem>
+std::vector<Elem> convolve_word(const FFTTables<Elem>& t, const std::vector<Elem>& A,
+                                const std::vector<Elem>& B, std::size_t n, std::size_t L) {
+#if ALCP_NTT_AVX2
+    if (t.word.w32.p != 0) return convolve_word32(t.word.w32, A, B, n, L, t.word.p);
+#endif
+    if (t.word.pinv != 0) return convolve_word_r4(t.word, A, B, n, L);
+    return convolve_word_r2(t, A, B, n, L);
+}
+
+// Fase 8 (revisión de la fase 7): las mariposas suponen coeficientes
+// canónicos (< p); con otros el resultado sería basura sin aviso.  Los
+// Poly siempre lo son; esto protege a quien llame directamente.  Se
+// comprueba antes de pedir las tablas: una entrada inválida no
+// consume el generador.  Coste O(L), despreciable frente a la NTT.
+template <class Field>
+void comprueba_canonicos(const Field& K, const std::vector<typename Field::Elem>& A,
+                         const std::vector<typename Field::Elem>& B) {
+    const std::uint64_t p = K.modulus64();
+    for (const auto* v : {&A, &B})
+        for (const auto& x : *v)
+            if (x >= p) throw std::invalid_argument("fft::convolve: coeficiente no canónico (>= p)");
+}
+
+// Las dos transformadas directas multi-limb; en paralelo, cada hilo con su
+// propio espacio de trabajo Ctx.
+template <class Elem>
+void directas_limb(const FFTTables<Elem>& t, limb::Ctx& C, std::vector<limb::u64>& wa, std::vector<limb::u64>& wb,
+                   std::size_t n) {
+    if (n >= kParLimbMin && par::max_threads() > 1) {
+        auto fb = std::async(std::launch::async, [&] {
+            limb::Ctx C2(t.limb);
+            limb::transform(t, C2, wb.data(), n, false);
+        });
+        limb::transform(t, C, wa.data(), n, false);
+        fb.get();
+    } else {
+        limb::transform(t, C, wa.data(), n, false);
+        limb::transform(t, C, wb.data(), n, false);
+    }
+}
+
+// F_p con GMP y p >= 2^62 impar: el mismo esquema (transformar A y B, producto
+// punto a punto, transformada inversa) con N limbs por coeficiente.
+template <class Elem>
+std::vector<Elem> convolve_limb(const FFTTables<Elem>& t, const std::vector<Elem>& A, const std::vector<Elem>& B,
+                                std::size_t n, std::size_t L) {
+    using limb::u64;
+    const std::size_t N = t.limb.N;
+    limb::Ctx C(t.limb);
+    std::vector<u64> wa(n * N, 0);
+    for (std::size_t i = 0; i < A.size(); ++i) limb::to_limbs(A[i], wa.data() + i * N, N);
+    if (&A == &B) {  // cuadrado: una sola transformada directa
+        limb::transform(t, C, wa.data(), n, false);
+        for (std::size_t i = 0; i < n; ++i) C.mul_mod(wa.data() + i * N, wa.data() + i * N, wa.data() + i * N);
+    } else {
+        std::vector<u64> wb(n * N, 0);
+        for (std::size_t i = 0; i < B.size(); ++i) limb::to_limbs(B[i], wb.data() + i * N, N);
+        directas_limb(t, C, wa, wb, n);
+        for (std::size_t i = 0; i < n; ++i) C.mul_mod(wa.data() + i * N, wa.data() + i * N, wb.data() + i * N);
+    }
+    limb::transform(t, C, wa.data(), n, true);
+    std::vector<Elem> out(L);
+    for (std::size_t i = 0; i < L; ++i) limb::from_limbs(out[i], wa.data() + i * N, N);
+    return out;
+}
+
+// X rellenado con ceros hasta n (sin construir primero n ceros para
+// sobrescribirlos después).
+template <class Field>
+std::vector<typename Field::Elem> relleno(const Field& K, const std::vector<typename Field::Elem>& X, std::size_t n) {
+    std::vector<typename Field::Elem> f;
+    f.reserve(n);
+    f.assign(X.begin(), X.end());
+    f.resize(n, K.zero());
+    return f;
+}
+
 }  // namespace detail
+
+// Las dos transformadas directas del camino genérico.  Fase 11: con
+// elementos baratos (FpN) van en hilos distintos, como en la NTT multi-limb de
+// Fp.  Las tablas se piden antes, en este hilo y en el mismo punto en que las
+// pediría la primera transformada (mismo consumo del generador): después los
+// dos hilos solo las leen.
+template <class Field>
+void directas_genericas(const Field& K, std::vector<typename Field::Elem>& fa, std::vector<typename Field::Elem>& fb,
+                        unsigned long k) {
+    const std::size_t n = fa.size();
+    if (elem_barato<typename Field::Elem> && n >= kParBaratoMin && par::max_threads() > 1) {
+        (void)tables(K, k);
+        auto hilo = std::async(std::launch::async, [&] { transform(K, fb, false); });
+        transform(K, fa, false);
+        hilo.get();
+    } else {
+        transform(K, fa, false);
+        transform(K, fb, false);
+    }
+}
+
+// Camino genérico: transformadas con K.mul.
+template <class Field>
+std::vector<typename Field::Elem> convolve_generica(const Field& K, const std::vector<typename Field::Elem>& A,
+                                                    const std::vector<typename Field::Elem>& B, unsigned long k,
+                                                    std::size_t L) {
+    using Elem = typename Field::Elem;
+    const std::size_t n = std::size_t(1) << k;
+    std::vector<Elem> fa = detail::relleno(K, A, n);
+    const std::size_t chunk = 2 * detail::kParChunk<Elem>;
+    if (&A == &B) {
+        // Cuadrado (a*a, frecuente en pow_mod y Ben-Or): la transformada
+        // directa de B sería idéntica a la de A, así que se reutiliza.  Es
+        // evitar trabajo redundante idéntico: mismo algoritmo, mismo resultado.
+        transform(K, fa, false);
+        par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
+            for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fa[i]);
+        });
+    } else {
+        std::vector<Elem> fb = detail::relleno(K, B, n);
+        directas_genericas(K, fa, fb, k);
+        par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
+            for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fb[i]);
+        });
+    }
+    transform(K, fa, true);
+    fa.resize(L);
+    return fa;
+}
 
 // Linear convolution of coefficient vectors A and B via FFT.  Caller must have
 // checked fft_exponent(K, A.size()+B.size()-1) >= 0.
 // Si A y B son el MISMO vector (mismo objeto), el producto es un cuadrado y
-// se transforma una sola vez.
+// se transforma una sola vez.  tables() se pide siempre en el mismo punto
+// (mismo consumo del generador) sea cual sea el camino.
 template <class Field>
 std::vector<typename Field::Elem> convolve(const Field& K,
                                            const std::vector<typename Field::Elem>& A,
                                            const std::vector<typename Field::Elem>& B) {
-    using Elem = typename Field::Elem;
     if (A.empty() || B.empty()) return {};
     const std::size_t L = A.size() + B.size() - 1;
     const unsigned long k = ceil_log2(L);
     const std::size_t n = std::size_t(1) << k;
-
     if constexpr (NativeWordField<Field>) {
-        // Fase 8 (revisión de la fase 7): las mariposas suponen coeficientes
-        // canónicos (< p); con otros el resultado sería basura sin aviso.  Los
-        // Poly siempre lo son; esto protege a quien llame directamente.  Se
-        // comprueba antes de pedir las tablas: una entrada inválida no
-        // consume el generador.  Coste O(L), despreciable frente a la NTT.
-        const std::uint64_t p = K.modulus64();
-        for (const auto* v : {&A, &B})
-            for (const Elem& x : *v)
-                if (x >= p) throw std::invalid_argument("fft::convolve: coeficiente no canónico (>= p)");
-        // Fp64: siempre por el camino en palabras (p < 2^62).  tables() se
-        // llama en el mismo punto que en el camino genérico (mismo consumo
-        // del RNG).
+        // Se comprueba antes de pedir las tablas: una entrada inválida no
+        // consume el generador.  Fp64: siempre por el camino en palabras (p < 2^62).
+        detail::comprueba_canonicos(K, A, B);
         return detail::convolve_word(tables(K, k), A, B, n, L);
     } else {
-        // F_p con GMP (palabras o multi-limb) y camino genérico.  Va en el
-        // else para que no se instancie para Fp64.
+        // Va en el else para que no se instancie para Fp64.
         if constexpr (std::is_same_v<Field, Fp>) {
-            // Mismo esquema (transformar A y B, producto punto a punto,
-            // transformada inversa) en palabras de máquina: se convierte una vez
-            // a la entrada y una vez a la salida.  tables() se llama en el mismo
-            // punto que en el camino genérico (mismo consumo del RNG).
             const auto& t = tables(K, k);
             if (t.word.p != 0) return detail::convolve_word(t, A, B, n, L);
-            if (t.limb.N != 0) {  // ídem, multi-limb
-                using limb::u64;
-                const std::size_t N = t.limb.N;
-                limb::Ctx C(t.limb);
-                std::vector<u64> wa(n * N, 0);
-                for (std::size_t i = 0; i < A.size(); ++i) limb::to_limbs(A[i], wa.data() + i * N, N);
-                if (&A == &B) {  // cuadrado: una sola transformada directa
-                    limb::transform(t, C, wa.data(), n, false);
-                    for (std::size_t i = 0; i < n; ++i)
-                        C.mul_mod(wa.data() + i * N, wa.data() + i * N, wa.data() + i * N);
-                } else {
-                    std::vector<u64> wb(n * N, 0);
-                    for (std::size_t i = 0; i < B.size(); ++i) limb::to_limbs(B[i], wb.data() + i * N, N);
-                    // Transformadas de A y B en paralelo (cada hilo con su propio
-                    // espacio de trabajo Ctx).
-                    if (n >= kParLimbMin && par::max_threads() > 1) {
-                        auto fb = std::async(std::launch::async, [&] {
-                            limb::Ctx C2(t.limb);
-                            limb::transform(t, C2, wb.data(), n, false);
-                        });
-                        limb::transform(t, C, wa.data(), n, false);
-                        fb.get();
-                    } else {
-                        limb::transform(t, C, wa.data(), n, false);
-                        limb::transform(t, C, wb.data(), n, false);
-                    }
-                    for (std::size_t i = 0; i < n; ++i)
-                        C.mul_mod(wa.data() + i * N, wa.data() + i * N, wb.data() + i * N);
-                }
-                limb::transform(t, C, wa.data(), n, true);
-                std::vector<Elem> out(L);
-                for (std::size_t i = 0; i < L; ++i) limb::from_limbs(out[i], wa.data() + i * N, N);
-                return out;
-            }
+            if (t.limb.N != 0) return detail::convolve_limb(t, A, B, n, L);
         }
-
-        // Copia directa de los coeficientes y relleno con ceros (sin construir
-        // primero n ceros para sobrescribirlos después).
-        std::vector<Elem> fa;
-        fa.reserve(n);
-        fa.assign(A.begin(), A.end());
-        fa.resize(n, K.zero());
-
-        const std::size_t chunk = 2 * detail::kParChunk<Elem>;
-        if (&A == &B) {
-            // Cuadrado (a*a, frecuente en pow_mod y Ben-Or): la transformada
-            // directa de B sería idéntica a la de A, así que se reutiliza.  Es
-            // evitar trabajo redundante idéntico: mismo algoritmo, mismo resultado.
-            transform(K, fa, false);
-            par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
-                for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fa[i]);
-            });
-        } else {
-            std::vector<Elem> fb;
-            fb.reserve(n);
-            fb.assign(B.begin(), B.end());
-            fb.resize(n, K.zero());
-            // Fase 11: con elementos baratos (FpN) las dos transformadas
-            // directas van en hilos distintos, como en la NTT multi-limb de
-            // Fp.  Las tablas se piden antes, en este hilo y en el mismo punto
-            // en que las pediría la primera transformada (mismo consumo del
-            // generador): después los dos hilos solo las leen.
-            if (elem_barato<Elem> && n >= kParBaratoMin && par::max_threads() > 1) {
-                (void)tables(K, k);
-                auto hilo = std::async(std::launch::async, [&] { transform(K, fb, false); });
-                transform(K, fa, false);
-                hilo.get();
-            } else {
-                transform(K, fa, false);
-                transform(K, fb, false);
-            }
-            par::parallel_for(n, chunk, [&](std::size_t lo, std::size_t hi) {
-                for (std::size_t i = lo; i < hi; ++i) fa[i] = K.mul(fa[i], fb[i]);
-            });
-        }
-        transform(K, fa, true);
-
-        fa.resize(L);
-        return fa;
+        return convolve_generica(K, A, B, k, L);
     }
 }
 
