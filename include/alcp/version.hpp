@@ -7,7 +7,7 @@
 #pragma once
 
 #define ALCP_VERSION_MAJOR 1
-#define ALCP_VERSION_MINOR 0
+#define ALCP_VERSION_MINOR 1
 #define ALCP_VERSION_PATCH 0
 
 // Cadena "X.Y.Z" construida a partir de los tres números.
