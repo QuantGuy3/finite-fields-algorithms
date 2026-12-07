@@ -117,6 +117,34 @@ inline void con_acc_fma(const F& K, Bucle&& bucle) {
     bucle([&K](typename F::Acc& s, const typename F::Elem& a, const typename F::Elem& b) { K.acc_fma(s, a, b); });
 }
 
+// acc[i + j] += A[i]·B[j] con la operación fma de con_acc_fma (producto
+// escolar sobre acumuladores; se saltan los A[i] nulos).
+template <class F, class Fma>
+[[gnu::always_inline]] inline void producto_acc(const F& K, const Fma& fma, typename F::Acc* acc,
+                                                const typename F::Elem* A, std::size_t na,
+                                                const typename F::Elem* B, std::size_t nb) {
+    for (std::size_t i = 0; i < na; ++i) {
+        if (K.is_zero(A[i])) continue;
+        for (std::size_t j = 0; j < nb; ++j) fma(acc[i + j], A[i], B[j]);
+    }
+}
+
+// El cuadrado de A sobre acumuladores, por simetría: acc[2i] += A[i]^2 y, para
+// j > i, acc[i + j] += (2·A[i])·A[j].  En característica 2 los términos
+// cruzados se anulan y no se recorren.
+template <class F, class Fma>
+[[gnu::always_inline]] inline void cuadrado_acc(const F& K, const Fma& fma, typename F::Acc* acc,
+                                                const typename F::Elem* A, std::size_t na) {
+    for (std::size_t i = 0; i < na; ++i) {
+        if (K.is_zero(A[i])) continue;
+        fma(acc[2 * i], A[i], A[i]);
+        if (i + 1 == na) break;
+        const typename F::Elem d = K.add(A[i], A[i]);
+        if (K.is_zero(d)) continue;
+        for (std::size_t j = i + 1; j < na; ++j) fma(acc[i + j], d, A[j]);
+    }
+}
+
 // ¿Son a y b el mismo cuerpo?  Camino rápido: el mismo objeto.  Si no, se usa
 // la función libre same_field(a, b) del tipo de cuerpo (Fp y Fq la definen; se
 // encuentra por ADL en el punto de instanciación), o en su defecto operator==;
