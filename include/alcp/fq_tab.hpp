@@ -48,6 +48,7 @@
 #include "fp64.hpp"
 #include "fq.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -55,6 +56,118 @@
 #include <vector>
 
 namespace alcp {
+
+namespace detail::fqtab {
+
+// Generador del grupo multiplicativo: sus dígitos y c si es t + c (cte = -1 si no).
+struct Generador {
+    std::vector<std::uint64_t> dig;
+    long cte = -1;
+};
+
+// Aritmética de F_p[t]/(g) con dígitos pequeños en [0, p), solo para
+// construir las tablas.  ng = -g_0..-g_{n-1} en [0, p): t^n = Σ -g_i t^i.
+struct Digitos {
+    using V = std::vector<std::uint64_t>;
+    std::uint64_t P;
+    unsigned long n;
+    V ng;
+
+    V mul(const V& x, const V& w) const {
+        V s(2 * n - 1, 0);
+        for (unsigned long i = 0; i < n; ++i)
+            for (unsigned long j = 0; j < n; ++j) s[i + j] = (s[i + j] + x[i] * w[j]) % P;
+        for (unsigned long k = 2 * n - 1; k-- > n;) {
+            const std::uint64_t c = s[k];
+            if (c == 0) continue;
+            for (unsigned long t = 0; t < n; ++t) s[k - n + t] = (s[k - n + t] + c * ng[t]) % P;
+        }
+        s.resize(n);
+        return s;
+    }
+
+    V potencia(V b, std::uint32_t k) const {
+        V r(n, 0);
+        r[0] = 1;
+        while (k) {
+            if (k & 1U) r = mul(r, b);
+            k >>= 1;
+            if (k) b = mul(b, b);
+        }
+        return r;
+    }
+
+    bool es_uno(const V& v) const {
+        if (v[0] != 1) return false;
+        for (unsigned long i = 1; i < n; ++i)
+            if (v[i] != 0) return false;
+        return true;
+    }
+
+    // ¿Es w primitivo?  primos: los divisores primos de nq = q - 1.
+    bool primitivo(const V& w, std::uint32_t nq, const std::vector<std::uint32_t>& primos) const {
+        if (std::all_of(w.begin(), w.end(), [](std::uint64_t c) { return c == 0; })) return false;
+        for (std::uint32_t r : primos)
+            if (es_uno(potencia(w, nq / r))) return false;
+        return true;
+    }
+
+    // El elemento de índice idx (dígitos en base p, c_0 el menos significativo).
+    V digitos(std::uint32_t idx) const {
+        V w(n);
+        for (unsigned long i = 0; i < n; ++i) {
+            w[i] = idx % static_cast<std::uint32_t>(P);
+            idx /= static_cast<std::uint32_t>(P);
+        }
+        return w;
+    }
+
+    // Código de v (c_0 el dígito más significativo).
+    std::uint32_t codigo(const V& v) const {
+        std::uint32_t c = 0;
+        for (unsigned long i = 0; i < n; ++i) c = c * static_cast<std::uint32_t>(P) + static_cast<std::uint32_t>(v[i]);
+        return c;
+    }
+
+    // x·gen.  Con gen = t + c cuesta O(n): x·t = desplazar y sumar top·(-g), más c·x.
+    V por_generador(const V& x, const Generador& G) const {
+        if (G.cte < 0) return mul(x, G.dig);
+        V y(n);
+        const std::uint64_t top = x[n - 1];
+        for (unsigned long i = 0; i < n; ++i)
+            y[i] = ((i ? x[i - 1] : 0) + top * ng[i] + static_cast<std::uint64_t>(G.cte) * x[i]) % P;
+        return y;
+    }
+};
+
+// Divisores primos de m < 2^16 (división por tentativa).
+inline std::vector<std::uint32_t> divisores_primos(std::uint32_t m) {
+    std::vector<std::uint32_t> primos;
+    for (std::uint32_t d = 2; m > 1; ++d) {
+        if (d * d > m) { primos.push_back(m); break; }
+        if (m % d == 0) {
+            primos.push_back(d);
+            while (m % d == 0) m /= d;
+        }
+    }
+    return primos;
+}
+
+// Generador: el primer elemento primitivo de la lista t + c (c = 0..p-1) y
+// después todos por índice 1, 2, ...  Es determinista y no usa el generador
+// aleatorio; cualquier generador da los mismos resultados.  Con gen = t + c,
+// multiplicar por gen cuesta O(n), lo que abarata la tabla de q = 2^16.
+inline Generador generador(const Digitos& D, std::uint32_t q, const std::vector<std::uint32_t>& primos) {
+    const std::uint32_t nq = q - 1, P = static_cast<std::uint32_t>(D.P);
+    if (D.n >= 2)
+        for (std::uint32_t c = 0; c < P; ++c)
+            if (D.primitivo(D.digitos(P + c), nq, primos)) return {D.digitos(P + c), static_cast<long>(c)};
+    for (std::uint32_t idx = 1; idx < q; ++idx)
+        if (D.primitivo(D.digitos(idx), nq, primos)) return {D.digitos(idx), -1};
+    return {};
+}
+
+}  // namespace detail::fqtab
 
 class FqTab {
 public:
@@ -226,6 +339,14 @@ private:
     mutable Elem base_root_ = 0;
 
     void construir() {
+        fijar_parametros();
+        tablas_de_codigos();
+        const detail::fqtab::Digitos D = digitos_del_modulo();
+        tablas_exp_log(D, detail::fqtab::generador(D, q_, detail::fqtab::divisores_primos(nq_)));
+        if (!car2_) tabla_zech();
+    }
+
+    void fijar_parametros() {
         const BigInt& p = ref_.characteristic();
         n_ = ref_.extension_degree();
         if (!fits(p, n_))
@@ -239,8 +360,10 @@ private:
         one_ = 1;
         for (unsigned long i = 1; i < n_; ++i) one_ *= static_cast<Elem>(p_);
         qp_ = (q_ / static_cast<std::uint32_t>(p_)) % nq_;
+    }
 
-        // Índice en base p (c_0 menos significativo) <-> código (c_0 más significativo).
+    // Índice en base p (c_0 menos significativo) <-> código (c_0 más significativo).
+    void tablas_de_codigos() {
         idx2code_.assign(q_, 0);
         code2idx_.assign(q_, 0);
         for (std::uint32_t idx = 0; idx < q_; ++idx) {
@@ -252,117 +375,42 @@ private:
             idx2code_[idx] = static_cast<std::uint16_t>(c);
             code2idx_[c] = static_cast<std::uint16_t>(idx);
         }
+    }
 
-        // -g_0..-g_{n-1} en [0, p): x^n = Σ -g_i x^i.
-        std::vector<std::uint64_t> ng(n_);
+    // -g_0..-g_{n-1} en [0, p): x^n = Σ -g_i x^i.
+    detail::fqtab::Digitos digitos_del_modulo() const {
+        detail::fqtab::Digitos D{p_, n_, std::vector<std::uint64_t>(n_)};
         for (unsigned long i = 0; i < n_; ++i) {
             const std::uint64_t gi = mpz_get_ui(ref_.modulus()[i].get_mpz_t());
-            ng[i] = gi == 0 ? 0 : p_ - gi;
+            D.ng[i] = gi == 0 ? 0 : p_ - gi;
         }
-        const std::uint64_t P = p_;
-        // y = x·w en F_p[t]/(g) con coeficientes pequeños (solo al construir).
-        auto mul_dig = [&](const std::vector<std::uint64_t>& x, const std::vector<std::uint64_t>& w) {
-            std::vector<std::uint64_t> s(2 * n_ - 1, 0);
-            for (unsigned long i = 0; i < n_; ++i)
-                for (unsigned long j = 0; j < n_; ++j) s[i + j] = (s[i + j] + x[i] * w[j]) % P;
-            for (unsigned long k = 2 * n_ - 1; k-- > n_;) {
-                const std::uint64_t c = s[k];
-                if (c == 0) continue;
-                for (unsigned long t = 0; t < n_; ++t) s[k - n_ + t] = (s[k - n_ + t] + c * ng[t]) % P;
-            }
-            s.resize(n_);
-            return s;
-        };
-        // Divisores primos de q - 1 (q - 1 < 2^16: división por tentativa).
-        std::vector<std::uint32_t> primos;
-        for (std::uint32_t m = nq_, d = 2; m > 1; ++d) {
-            if (d * d > m) { primos.push_back(m); break; }
-            if (m % d == 0) {
-                primos.push_back(d);
-                while (m % d == 0) m /= d;
-            }
-        }
-        auto potencia = [&](std::vector<std::uint64_t> b, std::uint32_t k) {
-            std::vector<std::uint64_t> r(n_, 0);
-            r[0] = 1;
-            while (k) {
-                if (k & 1U) r = mul_dig(r, b);
-                k >>= 1;
-                if (k) b = mul_dig(b, b);
-            }
-            return r;
-        };
-        auto es_uno = [&](const std::vector<std::uint64_t>& v) {
-            if (v[0] != 1) return false;
-            for (unsigned long i = 1; i < n_; ++i)
-                if (v[i] != 0) return false;
-            return true;
-        };
-        auto primitivo = [&](const std::vector<std::uint64_t>& w) {
-            bool nulo = true;
-            for (auto c : w) nulo = nulo && c == 0;
-            if (nulo) return false;
-            for (std::uint32_t r : primos)
-                if (es_uno(potencia(w, nq_ / r))) return false;
-            return true;
-        };
-        // Generador: el primer elemento primitivo de la lista t + c (c = 0..p-1)
-        // y después todos por índice 1, 2, ...  Es determinista y no usa el
-        // generador aleatorio; cualquier generador da los mismos resultados.
-        // Con gen = t + c, multiplicar por gen cuesta O(n) (desplazar y
-        // reducir una vez), lo que abarata la tabla de q = 2^16.
-        auto digitos = [&](std::uint32_t idx) {
-            std::vector<std::uint64_t> w(n_);
-            for (unsigned long i = 0; i < n_; ++i) {
-                w[i] = idx % static_cast<std::uint32_t>(P);
-                idx /= static_cast<std::uint32_t>(P);
-            }
-            return w;
-        };
-        std::vector<std::uint64_t> gen;
-        long cte = -1;  // c si gen = t + c
-        if (n_ >= 2)
-            for (std::uint32_t c = 0; c < P && gen.empty(); ++c)
-                if (primitivo(digitos(static_cast<std::uint32_t>(P) + c))) {
-                    gen = digitos(static_cast<std::uint32_t>(P) + c);
-                    cte = static_cast<long>(c);
-                }
-        for (std::uint32_t idx = 1; idx < q_ && gen.empty(); ++idx)
-            if (primitivo(digitos(idx))) gen = digitos(idx);
-        auto por_gen = [&](const std::vector<std::uint64_t>& x) {
-            if (cte < 0) return mul_dig(x, gen);
-            // x·(t + c) = x·t + c·x, con x·t = desplazar y sumar top·(-g).
-            std::vector<std::uint64_t> y(n_);
-            const std::uint64_t top = x[n_ - 1];
-            for (unsigned long i = 0; i < n_; ++i)
-                y[i] = ((i ? x[i - 1] : 0) + top * ng[i] + static_cast<std::uint64_t>(cte) * x[i]) % P;
-            return y;
-        };
-        auto codigo = [&](const std::vector<std::uint64_t>& v) {
-            std::uint32_t c = 0;
-            for (unsigned long i = 0; i < n_; ++i) c = c * static_cast<std::uint32_t>(P) + static_cast<std::uint32_t>(v[i]);
-            return c;
-        };
+        return D;
+    }
+
+    // exp_ y log_ recorriendo las potencias del generador.
+    void tablas_exp_log(const detail::fqtab::Digitos& D, const detail::fqtab::Generador& G) {
         exp_.assign(2 * static_cast<std::size_t>(nq_), 0);
         log_.assign(q_, 0);
         std::vector<std::uint64_t> x(n_, 0);
         x[0] = 1;
         for (std::uint32_t k = 0; k < nq_; ++k) {
-            const std::uint32_t c = codigo(x);
+            const std::uint32_t c = D.codigo(x);
             exp_[k] = exp_[k + nq_] = static_cast<std::uint16_t>(c);
             log_[c] = static_cast<std::uint16_t>(k);
-            x = por_gen(x);
+            x = D.por_generador(x, G);
         }
-        if (!car2_) {
-            // zech_[d] = log(1 + g^d); 1 + g^d = 0 exactamente cuando g^d = -1.
-            zech_.assign(nq_, kSinLog);
-            for (std::uint32_t d = 0; d < nq_; ++d) {
-                const std::uint32_t c = exp_[d];
-                // Sumar 1 al dígito c_0 (el más significativo del código).
-                const std::uint32_t c0 = c / one_;
-                const std::uint32_t s = c - c0 * one_ + ((c0 + 1) % static_cast<std::uint32_t>(P)) * one_;
-                if (s != 0) zech_[d] = log_[s];
-            }
+    }
+
+    // p impar: zech_[d] = log(1 + g^d); 1 + g^d = 0 exactamente cuando g^d = -1.
+    void tabla_zech() {
+        zech_.assign(nq_, kSinLog);
+        const auto P = static_cast<std::uint32_t>(p_);
+        for (std::uint32_t d = 0; d < nq_; ++d) {
+            const std::uint32_t c = exp_[d];
+            // Sumar 1 al dígito c_0 (el más significativo del código).
+            const std::uint32_t c0 = c / one_;
+            const std::uint32_t s = c - c0 * one_ + ((c0 + 1) % P) * one_;
+            if (s != 0) zech_[d] = log_[s];
         }
     }
 };

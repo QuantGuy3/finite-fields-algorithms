@@ -117,22 +117,8 @@ public:
         int l0 = 0, l1 = 1;  // longitudes de s0 (= 0) y s1 (= 1)
         s1[0] = 1;
         while (d1 > 0) {
-            const u64 il = base_field().inv(r1[d1]);
-            while (d0 >= d1) {
-                const u64 lead = red_(r0[d0]);
-                if (lead == 0) { r0[d0--] = 0; continue; }
-                const u64 nf = p_ - red_(lead * il);  // -cociente (lead·il != 0 mod p)
-                const int pos = d0 - d1;
-                for (int j = 0; j < d1; ++j) r0[pos + j] += nf * r1[j];
-                for (int j = 0; j < l1; ++j) s0[pos + j] += nf * s1[j];
-                l0 = std::max(l0, pos + l1);
-                r0[d0--] = 0;
-            }
-            for (int j = 0; j < d1; ++j) r0[j] = red_(r0[j]);
-            for (int j = 0; j < l0; ++j) s0[j] = red_(s0[j]);
-            d0 = d1 - 1;
-            while (d0 >= 0 && r0[d0] == 0) --d0;
-            while (l0 > 0 && s0[l0 - 1] == 0) --l0;
+            restar_multiplos(r0, d0, r1, d1, s0, l0, s1, l1);
+            normalizar(r0, d0, d1, s0, l0);
             std::swap(r0, r1);
             std::swap(d0, d1);
             std::swap(s0, s1);
@@ -142,6 +128,32 @@ public:
         Elem r(e_, 0);
         for (int i = 0; i < l1; ++i) r[i] = red_(s1[i] * ci);
         return r;
+    }
+
+    // Un paso de inv: r0 -= q·r1 y s0 -= q·s1 (sin reducir módulo p), con q
+    // el cociente de r0 entre r1; deja d0 < d1.
+    [[gnu::always_inline]] inline void restar_multiplos(u64* r0, int& d0, const u64* r1, int d1, u64* s0, int& l0,
+                                                        const u64* s1, int l1) const {
+        const u64 il = base_field().inv(r1[d1]);
+        while (d0 >= d1) {
+            const u64 lead = red_(r0[d0]);
+            if (lead == 0) { r0[d0--] = 0; continue; }
+            const u64 nf = p_ - red_(lead * il);  // -cociente (lead·il != 0 mod p)
+            const int pos = d0 - d1;
+            for (int j = 0; j < d1; ++j) r0[pos + j] += nf * r1[j];
+            for (int j = 0; j < l1; ++j) s0[pos + j] += nf * s1[j];
+            l0 = std::max(l0, pos + l1);
+            r0[d0--] = 0;
+        }
+    }
+
+    // Reduce módulo p el resto r0 (grado < d1) y el cofactor s0, y recorta sus ceros altos.
+    [[gnu::always_inline]] inline void normalizar(u64* r0, int& d0, int d1, u64* s0, int& l0) const {
+        for (int j = 0; j < d1; ++j) r0[j] = red_(r0[j]);
+        for (int j = 0; j < l0; ++j) s0[j] = red_(s0[j]);
+        d0 = d1 - 1;
+        while (d0 >= 0 && r0[d0] == 0) --d0;
+        while (l0 > 0 && s0[l0 - 1] == 0) --l0;
     }
 
     // --- acumulación perezosa (ganchos de field.hpp) -------------------------
@@ -209,11 +221,8 @@ private:
             throw std::invalid_argument("FqSwar: p o n demasiado grandes para huecos de 16 bits (use Fq64)");
         p_ = base_field().modulus64();
         red_ = detail::Barrett64(p_);
-        for (std::size_t t = 0; t <= e_; ++t) {
-            const u64 gt = mpz_get_ui(modulus()[t].get_mpz_t());  // ya en [0, p) y mónico
-            g_[t] = gt;
-            if (t < e_) ng_[t] = gt == 0 ? 0 : p_ - gt;
-        }
+        for (std::size_t t = 0; t <= e_; ++t) g_[t] = mpz_get_ui(modulus()[t].get_mpz_t());  // ya en [0, p) y mónico
+        for (std::size_t t = 0; t < e_; ++t) ng_[t] = g_[t] == 0 ? 0 : p_ - g_[t];
         nb_ = (e_ + 3) / 4;
         ns_ = (2 * e_ - 1 + 3) / 4 + 1;
         const u64 pm = (p_ - 1) * (p_ - 1);
@@ -223,7 +232,12 @@ private:
         lim16_ = pm == 0 ? ~u64(0) : ((u64(1) << 16) - 1 - e_ * pm - p_) / (e_ * pm);
         // Fase 8: m·pm + (n-1)·pm <= 2^16 - 1 (pm >= 1 porque p >= 2).
         m16_ = static_cast<std::size_t>(((u64(1) << 16) - 1 - (e_ - 1) * pm) / pm);
-        // t^n mod g = -g (sin el término principal); t^(k+1) = t·t^k mod g.
+        tabla_potencias();
+    }
+
+    // Fase 8: rt_ = t^k mod g para k = n..2n-2, empaquetado.  t^n mod g = -g
+    // (sin el término principal); t^(k+1) = t·t^k mod g.
+    void tabla_potencias() {
         rt_.assign((e_ - 1) * nb_, 0);
         std::array<u64, kMaxE> cur{};
         for (std::size_t t = 0; t < e_; ++t) cur[t] = ng_[t];
