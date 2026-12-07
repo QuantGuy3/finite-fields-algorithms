@@ -61,7 +61,7 @@ Cobertura C++ (tests C++ + pytest), tras la fase 3: 94,4 % de líneas, 98,4 % de
 - Repetir la suite y la comparativa de la fase 5 enchufado (se midieron con batería).
 - Investigar el `gcd` de grado 500 en Fp64, a 0,78x en la suite, que no se reproduce aislado.
 - Cobertura C++ medida el 7-dic-2026 (`build.py cov-cpp`, `-O0`): 89,2 % de líneas, 97,0 % de funciones y 79,8 % de ramas. Las rutas AVX2 y de tabla solo se compilan con `-O2` y quedan fuera de esa medida; las cubre la batería normal.
-- CRAP de las cabeceras C++ (crapper no trata C++; cálculo propio con el LCOV): 57 de 647 funciones con CRAP >= 10, casi todas cubiertas al 100 % y con CC de 10 a 34 (despachadores y núcleos calientes). Partirlas en una fase aparte, midiendo el rendimiento. Detalle en [optimizacion/fase16.md](optimizacion/fase16.md).
+- CRAP de las cabeceras C++ (crapper no trata C++; cálculo propio con el LCOV): 57 de 647 funciones con CRAP >= 10, casi todas cubiertas al 100 % y con CC de 10 a 34 (despachadores y núcleos calientes). Partidas en la rama `refactor/crap` (CC <= 9 en todas; resultados idénticos a `main` byte a byte y rendimiento 1,002x global); falta integrarla en `main`. Detalle en [optimizacion/fase16.md](optimizacion/fase16.md).
 
 - Terminar y probar el asignador rápido de la rama `exp/toolchain-wip` (1,23-1,25x preliminar).
 - Recalibrar en otra máquina y en reposo los umbrales de despacho y de paralelismo.
