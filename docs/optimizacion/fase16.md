@@ -284,12 +284,52 @@ máquina): sirve como orientación, no como comparación exacta.
   - el módulo `alcp_native` compila y se importa;
   - pytest: **837 pruebas correctas** y 1 omitida por diseño, con **cobertura del 100 %**
     en líneas y ramas del paquete `alcp`.
-- **No ejecutado:** la cobertura C++ (`build.py cov-cpp`) y la comparativa con FLINT (sin
-  python-flint).
+- **No ejecutado en esta sesión de la otra IA:** la cobertura C++ y la comparativa con FLINT.
+  Las dos se hicieron después (ver «Comparativa con FLINT» y «Puertas de calidad»).
+
+## Puertas de calidad (7-dic-2026)
+
+Puertas de ub-mode sobre la rama integrada, antes de publicar la versión 1.1.0.
+
+- **Cobertura C++** (`build.py cov-cpp`, `-O0`, 77 pasos correctos): **89,2 %** de líneas,
+  97,0 % de funciones y 79,8 % de ramas. Con `-O0` no se compilan las rutas AVX2 ni las
+  tablas de 32 bits (dependen de `__OPTIMIZE__`): `build_tables32`, `usa_tabla` o `de_filas`
+  salen a 0 % aquí, pero las ejecuta la batería normal (`-O2`). gcov pierde además las
+  cuentas de las lambdas genéricas que recibe `detail::con_acc_fma` (sus líneas salen a 0
+  aunque la línea que las llama se ejecute cientos de miles de veces).
+- **Hueco real cerrado:** la rama multi-limb de `fft::transform` (Fp con p ≥ 2^62) no la
+  ejecutaba ningún test. `test_fase5` la compara ahora con la DFT por definición; un mutante
+  que se salta la transformada falla (la sola identidad directa + inversa no lo detectaba).
+- **CRAP en C++:** crapper no trata C++; se calculó con la misma fórmula, la complejidad
+  ciclomática de cada función (contando `if`, `for`, `while`, `case`, `catch`, `&&`, `||` y
+  `?`) y la cobertura de sus líneas en el LCOV. De 647 funciones, 57 tienen CRAP ≥ 10:
+  - unas 10 por falta de cobertura, todas explicadas por lo anterior (rutas de `-O2` o
+    lambdas);
+  - el resto, cubiertas al 100 % y con CC de 10 a 34: despachadores (`Poly::mul`,
+    `prefer_newton`, `umbral_hgcd`) y núcleos calientes (`mul_extension`, `resto`,
+    `convolve_word`, `FqTab::construir`). Partirlas exige medir el rendimiento de cada
+    cambio; queda pendiente.
+- **CRAP en Python:** ninguna función del paquete `alcp` llega a 10; la mayor es 9.
+- **Mutantes** (mutator falla en Windows al borrar sus trabajadores, así que se aplicaron con
+  un script sobre una copia, con los mismos sitios que da `mutator --scan`):
+  - `include/alcp/field.hpp`: 22 sitios, 21 muertos. Los tres supervivientes iniciales
+    (reservas de `fields_match` para tipos de terceros y `bits_entre` con p = 0) mueren con
+    `test_reservas_de_cuerpo` en `test_robustez`. Queda uno equivalente: en `pow_binaria`,
+    `if (e > 0)` → `e >= 0` solo añade un cuadrado final que no se usa. La rama `q == 2` de
+    `fft_capacidad` era código muerto (v2(1) = 0) y se ha quitado.
+  - `python-bindings/alcp/_pretty.py`: 61 sitios, 61 muertos tras añadir el caso `2a·x²` a
+    `test_representacion`.
+  - El resto del paquete Python (unos 500 sitios) no se ha mutado.
+- **Duplicados:** dryer no encuentra ninguno ≥ 0,8 en `include/` ni en `tests/`.
+- **Rendimiento de `str()`:** partir `_pretty.polinomio` en piezas lo hizo un 22-25 % más
+  lento; con el bucle de nuevo en un solo método (`_Terminos.textos`) queda igual con
+  grado 20000 (9,1 ms) y un 5 % más lento con 200 polinomios de grado 299 (35,5 frente a
+  33,7 ms).
 
 ## Pendiente
 
-- La cobertura C++ (en curso el 5-dic-2026).
+- Partir las funciones C++ con CRAP ≥ 10 (ver «Puertas de calidad»), midiendo el rendimiento.
+- Mutar el resto del paquete Python y otras cabeceras C++.
 - La suite `run_bench.py` en el Zen 3 frente a `cf91b5b`.
 - Repetir enchufado la recalibración del Zen 3 (se hizo en batería) y la calibración del
   half-GCD. Los umbrales de hilos dependen del número de núcleos y de lo que cueste crear un
