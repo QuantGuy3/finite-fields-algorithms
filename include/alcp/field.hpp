@@ -168,8 +168,8 @@ typename F::Elem pow_entero(const F& K, const typename F::Elem& a, const BigInt&
 }
 
 // Mayor k con 2^k | (q - 1): la mayor transformada de potencia de 2 que
-// admite un cuerpo de q elementos.  Con q = 2 es 0 (no hay FFT útil).
-inline unsigned long fft_capacidad(const BigInt& q) { return q == 2 ? 0 : v2(q - 1); }
+// admite un cuerpo de q >= 2 elementos.  Con q = 2 es v2(1) = 0 (no hay FFT útil).
+inline unsigned long fft_capacidad(const BigInt& q) { return v2(q - 1); }
 
 // ¿Tiene p > 0 entre lo y hi bits?  (El rango de tamaños de un cuerpo.)
 inline bool bits_entre(const BigInt& p, std::size_t lo, std::size_t hi) {
