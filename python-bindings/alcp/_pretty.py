@@ -135,6 +135,20 @@ def _separador_producto(estilo: str, nombre_var: str, coeficiente: str) -> str:
     return "·" if len(nombre_var) > 1 or _letras_seguidas(coeficiente) > 1 else ""
 
 
+def _potencia(var: str, estilo: str) -> Callable[[int], str]:
+    """Función ``k -> var^k`` (k >= 1) del estilo dado, elegida una sola vez.
+
+    Hace lo mismo que ``var + exponente(k, estilo)`` con una llamada por
+    término en lugar de dos (el texto de un polinomio largo es un bucle
+    caliente).
+    """
+    if estilo == "unicode":
+        return lambda k: var + str(k).translate(_SUPERINDICES) if k > 1 else var
+    if estilo == "ascii":
+        return lambda k: f"{var}^{k}" if k > 1 else var
+    return lambda k: f"{var}^{{{k}}}" if k > 1 else var
+
+
 class _Terminos:
     """Texto de los términos ``c·var^k`` de un polinomio.
 
@@ -149,35 +163,37 @@ class _Terminos:
         self.nombre_var = nombre_var
         self.estilo = estilo
         self.formato = formato
-        self.var = variable(nombre_var, estilo)
+        self.potencia = _potencia(variable(nombre_var, estilo), estilo)
         self.formatos: dict = {}
         self.prefijos: dict = {}
 
-    def texto(self, k: int, c) -> Optional[str]:
-        """Texto de ``c·var^k`` o ``None`` si ``c`` es cero."""
-        f = self._formato(c)
-        if f is None:
-            return None
-        if k == 0:
-            return f[0]
-        potencia = self.var + exponente(k, self.estilo)
-        if f[0] == "1":
-            return potencia
-        return self._prefijo(f) + potencia
-
-    def _formato(self, c) -> Optional[Coeficiente]:
-        if c not in self.formatos:
-            self.formatos[c] = self.formato(c)
-        return self.formatos[c]
+    def textos(self, coefs: Sequence) -> list:
+        """Textos de los términos no nulos de ``coefs``, por grado descendente."""
+        formatos, prefijos, potencia = self.formatos, self.prefijos, self.potencia
+        partes: list = []
+        agregar = partes.append
+        for k in range(len(coefs) - 1, -1, -1):
+            c = coefs[k]
+            f = formatos[c] if c in formatos else formatos.setdefault(c, self.formato(c))
+            if f is None:
+                continue
+            if k == 0:
+                agregar(f[0])
+            elif f[0] == "1":
+                agregar(potencia(k))
+            else:
+                prefijo = prefijos.get(f)
+                if prefijo is None:
+                    prefijo = self._prefijo(f)
+                agregar(prefijo + potencia(k))
+        return partes
 
     def _prefijo(self, f: Coeficiente) -> str:
         """Coeficiente (entre paréntesis si es compuesto) y separador."""
-        prefijo = self.prefijos.get(f)
-        if prefijo is None:
-            texto, compuesto = f
-            sep = _separador_producto(self.estilo, self.nombre_var, texto)
-            base = parentesis(texto, self.estilo) if compuesto else texto
-            prefijo = self.prefijos[f] = base + sep
+        texto, compuesto = f
+        sep = _separador_producto(self.estilo, self.nombre_var, texto)
+        base = parentesis(texto, self.estilo) if compuesto else texto
+        prefijo = self.prefijos[f] = base + sep
         return prefijo
 
 
@@ -188,12 +204,7 @@ def polinomio(coefs: Sequence, nombre_var: str, estilo: str,
     ``formato(c)`` devuelve ``(texto, compuesto)`` para un coeficiente no nulo o
     ``None`` si es cero.  El polinomio sin términos se escribe ``0``.
     """
-    terminos = _Terminos(nombre_var, estilo, formato)
-    partes = []
-    for k in range(len(coefs) - 1, -1, -1):
-        texto = terminos.texto(k, coefs[k])
-        if texto is not None:
-            partes.append(texto)
+    partes = _Terminos(nombre_var, estilo, formato).textos(coefs)
     return " + ".join(partes) if partes else "0"
 
 
