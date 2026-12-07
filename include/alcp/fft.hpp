@@ -203,6 +203,18 @@ inline void build_tables32(WordNTTTables& W, u64 p) {
     T.p = static_cast<u32>(p);
 }
 
+// Constantes de Montgomery de la convolución radix 4 (p impar; w.fwd, w.inv
+// y w.inv_n ya rellenas) y, si procede, la copia de 32 bits para AVX2.
+inline void build_montgomery(WordNTTTables& w, u64 p) {
+    u64 x = p;  // p·p ≡ 1 mod 8; cada paso de Newton duplica los bits
+    for (int i = 0; i < 6; ++i) x *= 2 - p * x;
+    w.pinv = 0 - x;
+    w.mont_c = static_cast<u64>((static_cast<u128>(w.inv_n) << 64) % p);
+    w.mont_c_sh = shoup(w.mont_c, p);
+    // Fase 7: copia de 32 bits para la convolución AVX2 (n >= 16).
+    if (p < (u64(1) << 30) && w.fwd.size() >= 15 && avx2_disponible()) build_tables32(w, p);
+}
+
 // Rellena las tablas en palabras a partir de las tablas BigInt ya calculadas.
 template <class Elem>
 void build_tables(FFTTables<Elem>& t, u64 p) {
@@ -223,15 +235,7 @@ void build_tables(FFTTables<Elem>& t, u64 p) {
     w.inv_n_sh = shoup(w.inv_n, p);
     // Fase 7: constantes de Montgomery para la convolución radix 4 (solo p
     // impar; p = 2 solo admite n = 1 y sigue el camino anterior).
-    if (p & 1) {
-        u64 x = p;  // p·p ≡ 1 mod 8; cada paso de Newton duplica los bits
-        for (int i = 0; i < 6; ++i) x *= 2 - p * x;
-        w.pinv = 0 - x;
-        w.mont_c = static_cast<u64>((static_cast<u128>(w.inv_n) << 64) % p);
-        w.mont_c_sh = shoup(w.mont_c, p);
-        // Fase 7: copia de 32 bits para la convolución AVX2 (n >= 16).
-        if (p < (u64(1) << 30) && w.fwd.size() >= 15 && avx2_disponible()) build_tables32(w, p);
-    }
+    if (p & 1) build_montgomery(w, p);
     w.p = p;
 }
 
@@ -816,6 +820,62 @@ void valida_k(const Field& K, unsigned long k) {
                                     std::to_string(K.fft_capacity()) + ")");
 }
 
+// fwd[i] = g^i e inv[i] = g^-i, i < half.
+template <class Field, class Elem>
+void potencias_raiz(const Field& K, FFTTables<Elem>& t, const Elem& g, const Elem& g_inv, std::size_t half) {
+    t.fwd.resize(half);
+    t.inv.resize(half);
+    if (half == 0) return;
+    t.fwd[0] = K.one();
+    t.inv[0] = K.one();
+    for (std::size_t i = 1; i < half; ++i) {
+        t.fwd[i] = K.mul(t.fwd[i - 1], g);
+        t.inv[i] = K.mul(t.inv[i - 1], g_inv);
+    }
+}
+
+// Twiddles por etapa, contiguos (ver fft_tables.hpp): copia de los mismos
+// valores reordenados; no se calcula ninguna potencia nueva.
+template <class Elem>
+void twiddles_por_etapa(FFTTables<Elem>& t, std::size_t n) {
+    const std::size_t half = n / 2;
+    if (half <= 1) return;
+    t.fwd_st.reserve(half - 1);
+    t.inv_st.reserve(half - 1);
+    for (std::size_t len = 2; len < n; len <<= 1) {
+        const std::size_t step = n / len;
+        for (std::size_t j = 0; j < len / 2; ++j) {
+            t.fwd_st.push_back(t.fwd[j * step]);
+            t.inv_st.push_back(t.inv[j * step]);
+        }
+    }
+}
+
+// Permutación de inversión de bits, precalculada como lista de intercambios.
+template <class Elem>
+void intercambios_bits(FFTTables<Elem>& t, std::size_t n) {
+    for (std::size_t i = 1, j = 0; i < n; ++i) {
+        std::size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) t.swaps.emplace_back(i, j);
+    }
+}
+
+// Copia en palabras de máquina de las mismas tablas (solo F_p, p < 2^62).
+// Copia multi-limb para el resto de F_p (p >= 2^62, impar).
+template <class Field>
+void copia_en_palabras(const Field& K, FFTTables<typename Field::Elem>& t) {
+    if constexpr (std::is_same_v<Field, Fp>) {
+        if (word_ntt_eligible(K))
+            word::build_tables(t, word::to_word(K.characteristic()));
+        else if (limb_ntt_eligible(K))
+            limb::build_tables(t, K.characteristic());
+    } else if constexpr (NativeWordField<Field>) {
+        word::build_tables(t, K.modulus64());
+    }
+}
+
 // Construye las tablas de tamaño n = 2^k a partir de una raíz base de orden
 // 2^capacidad (base).  Es el cuerpo de tables() de siempre, con la raíz como
 // parámetro para poder usar también la raíz determinista (tablas_sin_rng).
@@ -834,50 +894,11 @@ std::shared_ptr<const FFTTables<typename Field::Elem>> construye_tablas(const Fi
     Elem g = K.pow(base, BigInt(1) << (cap - k));
     Elem g_inv = K.inv(g);
 
-    t->fwd.resize(half);
-    t->inv.resize(half);
-    if (half > 0) {
-        t->fwd[0] = K.one();
-        t->inv[0] = K.one();
-        for (std::size_t i = 1; i < half; ++i) {
-            t->fwd[i] = K.mul(t->fwd[i - 1], g);
-            t->inv[i] = K.mul(t->inv[i - 1], g_inv);
-        }
-    }
+    potencias_raiz(K, *t, g, g_inv, half);
     t->inv_n = K.inv(K.from_int(BigInt(static_cast<unsigned long>(n))));
-
-    // Twiddles por etapa, contiguos (ver fft_tables.hpp): copia de los mismos
-    // valores reordenados; no se calcula ninguna potencia nueva.
-    if (half > 1) {
-        t->fwd_st.reserve(half - 1);
-        t->inv_st.reserve(half - 1);
-        for (std::size_t len = 2; len < n; len <<= 1) {
-            const std::size_t step = n / len;
-            for (std::size_t j = 0; j < len / 2; ++j) {
-                t->fwd_st.push_back(t->fwd[j * step]);
-                t->inv_st.push_back(t->inv[j * step]);
-            }
-        }
-    }
-
-    // Permutación de inversión de bits, precalculada como lista de intercambios.
-    for (std::size_t i = 1, j = 0; i < n; ++i) {
-        std::size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) t->swaps.emplace_back(i, j);
-    }
-
-    // Copia en palabras de máquina de las mismas tablas (solo F_p, p < 2^62).
-    // Copia multi-limb para el resto de F_p (p >= 2^62, impar).
-    if constexpr (std::is_same_v<Field, Fp>) {
-        if (word_ntt_eligible(K))
-            word::build_tables(*t, word::to_word(K.characteristic()));
-        else if (limb_ntt_eligible(K))
-            limb::build_tables(*t, K.characteristic());
-    } else if constexpr (NativeWordField<Field>) {
-        word::build_tables(*t, K.modulus64());
-    }
+    twiddles_por_etapa(*t, n);
+    intercambios_bits(*t, n);
+    copia_en_palabras(K, *t);
     return t;
 }
 
