@@ -187,6 +187,12 @@ inline bool usa_avx2(W p) {
 #endif
 }
 
+// ¿Filas AVX2 de longitud n para este p?
+inline bool filas_avx2(std::size_t n, W p) { return n >= kAvx2Min && usa_avx2(p); }
+
+// -x mod p para x en [0, p).
+inline W negado(W x, W p) { return x == 0 ? 0 : p - x; }
+
 // Grado de un vector (el índice del último no nulo hasta `hasta`), -1 si es cero.
 inline int grado(const std::vector<W>& a, int hasta) {
     while (hasta >= 0 && a[static_cast<std::size_t>(hasta)] == 0) --hasta;
@@ -240,20 +246,18 @@ template <class Fila>
 [[gnu::always_inline]] inline int resto_grado1(std::vector<W>& a, int da, const std::vector<W>& b, int db, W inv_lead,
                                               W p, std::vector<W>* q) {
     const std::size_t ldb = static_cast<std::size_t>(db);
-    const auto mulmod = [p](W x, W y) { return x * y % p; };
-    const W l1 = a[static_cast<std::size_t>(da)];
-    const W f1 = l1 == 0 ? 0 : mulmod(l1, inv_lead);
-    const W c1 = f1 == 0 ? 0 : p - f1;
+    const W f1 = a[static_cast<std::size_t>(da)] * inv_lead % p;
+    const W c1 = negado(f1, p);
     W adb = a[ldb];
     if (c1 != 0) adb = (c1 * b[ldb - 1] + adb) % p;
-    const W f0 = adb == 0 ? 0 : mulmod(adb, inv_lead);
-    const W c0 = f0 == 0 ? 0 : p - f0;
+    const W f0 = adb * inv_lead % p;
+    const W c0 = negado(f0, p);
     if (q) {
         (*q)[0] = f0;
         (*q)[1] = f1;
     }
 #if ALCP_NTT_AVX2
-    if (ldb >= kAvx2Min && usa_avx2(p))  // fase 8: la misma pasada en AVX2
+    if (filas_avx2(ldb, p))  // fase 8: la misma pasada en AVX2
         avx2::fila2(a.data(), b.data(), ldb, c1, c0, p);
     else
 #endif
@@ -262,6 +266,9 @@ template <class Fila>
     a[ldb] = 0;
     return grado(a, db - 1);
 }
+
+// ¿Cociente de grado 1 con divisor no constante (el caso típico del Euclides)?
+inline bool cociente_grado1(int da, int db) { return da == db + 1 && db >= 1; }
 
 // a <- a mod b en sitio (b[db] != 0, inv_lead = b[db]^{-1}); devuelve el nuevo
 // grado de a.  Si q no es nulo, guarda en él el cociente (da - db + 1
@@ -272,13 +279,13 @@ inline int resto(std::vector<W>& a, int da, const std::vector<W>& b, int db, W i
                  std::vector<W>* q) {
     if (q) q->assign(da >= db ? static_cast<std::size_t>(da - db + 1) : 0, 0);
     if (da < db) return da;
-    if (da == db + 1 && db >= 1 && p < (W(1) << 31)) return resto_grado1(a, da, b, db, inv_lead, p, q);
+    if (cociente_grado1(da, db) && p < (W(1) << 31)) return resto_grado1(a, da, b, db, inv_lead, p, q);
     const std::size_t ldb = static_cast<std::size_t>(db);
 #if ALCP_NTT_AVX2
     // Fase 8: el mismo bucle con las filas en AVX2.  La decisión se toma fuera
     // del bucle para no tocar el código escalar (con la rama dentro,
     // gcd_ext_classic con p >= 2^31 perdía un 10-15 %).
-    if (ldb >= kAvx2Min && usa_avx2(p))
+    if (filas_avx2(ldb, p))
         return resto_filas(a, da, db, inv_lead, p, q, [&](W* r, W f) { avx2::axpy(r, b.data(), ldb, p - f, p); });
 #endif
     return resto_filas(a, da, db, inv_lead, p, q, [&](W* r, W f) {
@@ -338,60 +345,71 @@ inline std::size_t sin_inv_max(W p) {
 
 // a <- múltiplo escalar no nulo de (a mod b), con da = db + 1 y db >= 1 (ver
 // arriba); devuelve el nuevo grado de a.
+// r[j] = l2·r[j] + c1·b[j-1] + c0·b[j] mod p para j < n (b[-1] = 0), con una
+// sola reducción de Barrett por coeficiente (p < 2^31: la suma es < 3·2^62).
+[[gnu::always_inline]] inline void fila3_barrett(W* r, const W* B, std::size_t n, W l2, W c1, W c0, W p) {
+    const W mu = ~W(0) / p;
+    W prev = 0;  // b[j - 1], 0 para j = 0
+    for (std::size_t j = 0; j < n; ++j) {
+        const W s = l2 * r[j] + c1 * prev + c0 * B[j];  // < 3·2^62 < 2^64
+        prev = B[j];
+        const W qq = static_cast<W>((static_cast<W128>(s) * mu) >> 64);
+        W v = s - qq * p;  // en [0, 2p), como en `resto`
+        v -= p & (0 - static_cast<W>(v >= p));
+        r[j] = v;
+    }
+}
+
+// La fila de resto_sin_inv con p < 2^31: los productos caben en 64 bits (como
+// en `resto`).
+[[gnu::always_inline]] inline void fila3_pequeno(W* r, const W* B, std::size_t ldb, W l, W an, W an1, W p) {
+    const W l2 = l * l % p;
+    const W c1 = (p - l * an % p) % p;
+    const W c0 = (an * B[ldb - 1] + (p - l * an1 % p)) % p;  // < 2^62 + 2^31
+#if ALCP_NTT_AVX2
+    if (filas_avx2(ldb, p))
+        avx2::fila3(r, B, ldb, l2, c1, c0, p);
+    else
+#endif
+        fila3_barrett(r, B, ldb, l2, c1, c0, p);
+}
+
+// La fila de resto_sin_inv con p < 2^62: tres productos de Shoup de 64 bits,
+// cada uno en [0, 2p) sin la resta final; las sumas parciales son < 4p < 2^64
+// y se bajan a [0, 2p) antes de sumar el siguiente.
+[[gnu::always_inline]] inline void fila3_shoup(W* r, const W* B, std::size_t ldb, W l, W an, W an1, W p) {
+    const auto mulmod = [p](W x, W y) { return static_cast<W>(static_cast<W128>(x) * y % p); };
+    const W l2 = mulmod(l, l);
+    const W c1 = negado(mulmod(l, an), p);
+    W c0 = mulmod(an, B[ldb - 1]) + negado(mulmod(l, an1), p);
+    c0 -= p & (0 - static_cast<W>(c0 >= p));
+    const W s2 = shoup(l2, p), s1 = shoup(c1, p), s0 = shoup(c0, p);
+    const W p2 = 2 * p;
+    W prev = 0;
+    for (std::size_t j = 0; j < ldb; ++j) {
+        const W x = r[j], y = B[j];
+        W v = l2 * x - static_cast<W>((static_cast<W128>(s2) * x) >> 64) * p;
+        v += c1 * prev - static_cast<W>((static_cast<W128>(s1) * prev) >> 64) * p;
+        v -= p2 & (0 - static_cast<W>(v >= p2));
+        v += c0 * y - static_cast<W>((static_cast<W128>(s0) * y) >> 64) * p;
+        v -= p2 & (0 - static_cast<W>(v >= p2));
+        v -= p & (0 - static_cast<W>(v >= p));
+        prev = y;
+        r[j] = v;
+    }
+}
+
+// a <- múltiplo escalar no nulo de (a mod b), con da = db + 1 y db >= 1 (ver
+// arriba); devuelve el nuevo grado de a.
 inline int resto_sin_inv(std::vector<W>& a, int da, const std::vector<W>& b, int db, W p) {
     const std::size_t ldb = static_cast<std::size_t>(db);
     W* r = a.data();
     const W* B = b.data();
     const W l = B[ldb], an = r[static_cast<std::size_t>(da)], an1 = r[ldb];
-    if (p < (W(1) << 31)) {
-        // Los productos caben en 64 bits (como en `resto`).
-        const W l2 = l * l % p;
-        const W c1 = (p - l * an % p) % p;
-        const W c0 = (an * B[ldb - 1] + (p - l * an1 % p)) % p;  // < 2^62 + 2^31
-        bool hecho = false;
-#if ALCP_NTT_AVX2
-        if (ldb >= kAvx2Min && usa_avx2(p)) {
-            avx2::fila3(r, B, ldb, l2, c1, c0, p);
-            hecho = true;
-        }
-#endif
-        if (!hecho) {
-            const W mu = ~W(0) / p;
-            W prev = 0;  // b[j - 1], 0 para j = 0
-            for (std::size_t j = 0; j < ldb; ++j) {
-                const W s = l2 * r[j] + c1 * prev + c0 * B[j];  // < 3·2^62 < 2^64
-                prev = B[j];
-                const W qq = static_cast<W>((static_cast<W128>(s) * mu) >> 64);
-                W v = s - qq * p;  // en [0, 2p), como en `resto`
-                v -= p & (0 - static_cast<W>(v >= p));
-                r[j] = v;
-            }
-        }
-    } else {
-        // p < 2^62: tres productos de Shoup de 64 bits, cada uno en [0, 2p)
-        // sin la resta final; las sumas parciales son < 4p < 2^64 y se bajan a
-        // [0, 2p) antes de sumar el siguiente.
-        const auto mulmod = [p](W x, W y) { return static_cast<W>(static_cast<W128>(x) * y % p); };
-        const W l2 = mulmod(l, l);
-        const W lan = mulmod(l, an), lan1 = mulmod(l, an1);
-        const W c1 = lan == 0 ? 0 : p - lan;
-        W c0 = mulmod(an, B[ldb - 1]) + (lan1 == 0 ? 0 : p - lan1);
-        c0 -= p & (0 - static_cast<W>(c0 >= p));
-        const W s2 = shoup(l2, p), s1 = shoup(c1, p), s0 = shoup(c0, p);
-        const W p2 = 2 * p;
-        W prev = 0;
-        for (std::size_t j = 0; j < ldb; ++j) {
-            const W x = r[j], y = B[j];
-            W v = l2 * x - static_cast<W>((static_cast<W128>(s2) * x) >> 64) * p;
-            v += c1 * prev - static_cast<W>((static_cast<W128>(s1) * prev) >> 64) * p;
-            v -= p2 & (0 - static_cast<W>(v >= p2));
-            v += c0 * y - static_cast<W>((static_cast<W128>(s0) * y) >> 64) * p;
-            v -= p2 & (0 - static_cast<W>(v >= p2));
-            v -= p & (0 - static_cast<W>(v >= p));
-            prev = y;
-            r[j] = v;
-        }
-    }
+    if (p < (W(1) << 31))
+        fila3_pequeno(r, B, ldb, l, an, an1, p);
+    else
+        fila3_shoup(r, B, ldb, l, an, an1, p);
     a[static_cast<std::size_t>(da)] = 0;
     a[ldb] = 0;
     return grado(a, db - 1);
@@ -414,7 +432,7 @@ inline std::vector<W> menos_producto(const std::vector<W>& x0, const std::vector
     const W* X1 = x1.data();
     const std::size_t n1 = x1.size();
 #if ALCP_NTT_AVX2
-    if (n1 >= kAvx2Min && usa_avx2(p))  // fase 8: filas en AVX2 (ver resto)
+    if (filas_avx2(n1, p))  // fase 8: filas en AVX2 (ver resto)
         resta_filas(r, q, [&](W* d, W f) { avx2::axpy(d, X1, n1, p - f, p); });
     else
 #endif
@@ -1226,6 +1244,11 @@ public:
             if (!elegido) return mul_kronecker_auto(o);
             algo = *elegido;
         }
+        return mul_con(algo, o);
+    }
+
+    // this·o con el algoritmo algo (no Auto).
+    Poly mul_con(MulAlgo algo, const Poly& o) const {
         switch (algo) {
             case MulAlgo::FFT: return mul_fft(o);
             case MulAlgo::Karatsuba: return mul_karatsuba(o);
@@ -1372,10 +1395,7 @@ public:
         std::vector<typename Field::Acc> acc(2 * na - 1);
         for (auto& s : acc) K_->acc_clear(s);
         detail::con_acc_fma(*K_, [&](auto fma) { detail::cuadrado_acc(*K_, fma, acc.data(), c_.data(), na); });
-        std::vector<Elem> r;
-        r.reserve(acc.size());
-        for (auto& s : acc) r.push_back(K_->acc_reduce(s));
-        return Poly(*K_, std::move(r));
+        return Poly(*K_, detail::reduce_acc(*K_, acc.data(), acc.size()));
     }
 
     // cuadrado_escolar de Fp64 con acumuladores de 64 bits (acc64_cabe(na)).
@@ -1450,10 +1470,7 @@ public:
         detail::con_acc_fma(*K_, [&](auto fma) {
             detail::producto_acc(*K_, fma, acc.data(), c_.data(), c_.size(), o.c_.data(), o.c_.size());
         });
-        std::vector<Elem> r;
-        r.reserve(L);
-        for (auto& s : acc) r.push_back(K_->acc_reduce(s));
-        return Poly(*K_, std::move(r));
+        return Poly(*K_, detail::reduce_acc(*K_, acc.data(), L));
     }
 
     // Cuerpos sin acumulación perezosa: ninguno de la librería.  Aquí no se
@@ -1581,10 +1598,7 @@ public:
             q[pos] = std::move(factor);
             for (int j = 0; j < db; ++j) K_->acc_fma(acc[pos + j], nfactor, o.c_[j]);
         }
-        std::vector<Elem> rem;
-        rem.reserve(static_cast<std::size_t>(db));
-        for (int k = 0; k < db; ++k) rem.push_back(K_->acc_reduce(acc[k]));
-        return {Poly(*K_, std::move(q)), Poly(*K_, std::move(rem))};
+        return {Poly(*K_, std::move(q)), Poly(*K_, detail::reduce_acc(*K_, acc.data(), static_cast<std::size_t>(db)))};
     }
 
     // Cuerpos sin acumulación perezosa: la división escolar original.
@@ -1851,28 +1865,35 @@ public:
     static Poly gcd(Poly a, Poly b) {
         a.require_same_field(b);
         const int umbral = static_cast<int>(umbral_hgcd(a.field(), false));
-        if constexpr (fft::NativeWordField<Field>) {
-            // Fase 7 (Fp64): half-GCD «V3e» (hgcd_rem_w devuelve los restos, sin
-            // el `aplicar` completo de después) si el grado de entrada es >=
-            // umbral, mientras sea >= `sigue`, y el Euclides clásico en sitio
-            // por debajo.  Mismos cocientes.
-            if (std::max(a.degree(), b.degree()) < umbral) return gcd_classic(std::move(a), std::move(b));
-            const int sigue = static_cast<int>(umbral_sigue_gcd(a.field()));
-            while (!b.is_zero()) {
+        if constexpr (fft::NativeWordField<Field>)
+            return gcd_hgcd_w(std::move(a), std::move(b), umbral);
+        else
+            return gcd_hgcd(std::move(a), std::move(b), umbral);
+    }
+
+    // Fase 7 (Fp64): half-GCD «V3e» (hgcd_rem_w devuelve los restos, sin el
+    // `aplicar` completo de después) si el grado de entrada es >= umbral,
+    // mientras sea >= `sigue`, y el Euclides clásico en sitio por debajo.
+    // Mismos cocientes.
+    static Poly gcd_hgcd_w(Poly a, Poly b, int umbral) {
+        if (std::max(a.degree(), b.degree()) < umbral) return gcd_classic(std::move(a), std::move(b));
+        const int sigue = static_cast<int>(umbral_sigue_gcd(a.field()));
+        while (!b.is_zero()) {
+            if (a.degree() < sigue) return gcd_classic(std::move(a), std::move(b));
+            if (a.degree() > b.degree()) {
+                HgcdRes r = hgcd_rem_w(a, b, false);
+                a = std::move(r.A);
+                b = std::move(r.B);
+                if (b.is_zero()) break;
                 if (a.degree() < sigue) return gcd_classic(std::move(a), std::move(b));
-                if (a.degree() > b.degree()) {
-                    HgcdRes r = hgcd_rem_w(a, b, false);
-                    a = std::move(r.A);
-                    b = std::move(r.B);
-                    if (b.is_zero()) break;
-                    if (a.degree() < sigue) return gcd_classic(std::move(a), std::move(b));
-                }
-                Poly r = a % b;
-                a = std::move(b);
-                b = std::move(r);
             }
-            return a.is_zero() ? a : a.monic();
+            paso_resto(a, b);
         }
+        return monico_o_cero(std::move(a));
+    }
+
+    // gcd con half-GCD en los demás cuerpos.
+    static Poly gcd_hgcd(Poly a, Poly b, int umbral) {
         while (!b.is_zero()) {
             if constexpr (LazyAccumulation<Field>) {
                 // Fase 10: por debajo del umbral ya no habrá más half-GCD (los
@@ -1884,12 +1905,20 @@ public:
                 aplicar(R, a, b);
                 if (b.is_zero()) break;
             }
-            Poly r = a % b;
-            a = std::move(b);
-            b = std::move(r);
+            paso_resto(a, b);
         }
-        return a.is_zero() ? a : a.monic();
+        return monico_o_cero(std::move(a));
     }
+
+    // Un paso de Euclides con a % b: (a, b) <- (b, a mod b).
+    static void paso_resto(Poly& a, Poly& b) {
+        Poly r = a % b;
+        a = std::move(b);
+        b = std::move(r);
+    }
+
+    // a mónico (el cero, tal cual).
+    static Poly monico_o_cero(Poly a) { return a.is_zero() ? a : a.monic(); }
 
     // Algoritmo de Euclides clásico (el original).  En Fp64, desde la fase 5,
     // en sitio sobre palabras (mismos cocientes; ver namespace euclides).
@@ -1901,12 +1930,8 @@ public:
             // Fase 10: en sitio y, con divisor pequeño, sin inversión.
             return gcd_classic_perezoso(std::move(a), std::move(b));
         } else {
-            while (!b.is_zero()) {
-                Poly r = a % b;
-                a = std::move(b);
-                b = std::move(r);
-            }
-            return a.is_zero() ? a : a.monic();
+            while (!b.is_zero()) paso_resto(a, b);
+            return monico_o_cero(std::move(a));
         }
     }
 
@@ -1983,13 +2008,9 @@ public:
         const ParamEuclides par = param_euclides(K);
         if (!par.exacto_en_sitio) {
             // Mientras el divisor sea mayor que el límite, el bucle de siempre.
-            while (!b.is_zero() && static_cast<std::size_t>(b.degree()) > par.sin_inv_max) {
-                Poly r = a % b;
-                a = std::move(b);
-                b = std::move(r);
-            }
+            while (!b.is_zero() && static_cast<std::size_t>(b.degree()) > par.sin_inv_max) paso_resto(a, b);
         }
-        if (b.is_zero()) return a.is_zero() ? a : a.monic();
+        if (b.is_zero()) return monico_o_cero(std::move(a));
         std::vector<Elem> A = std::move(a.c_), B = std::move(b.c_);
         int da = static_cast<int>(A.size()) - 1, db = static_cast<int>(B.size()) - 1;
         typename Field::Acc s;
@@ -2003,24 +2024,34 @@ public:
                     paso_con_inv(K, A, B, m, s);
                 // Nuevo grado del resto (los coeficientes de grado >= db de A ya
                 // no se leen: el grado se lleva aparte).
-                int d = db - 1;
-                while (d >= 0 && K.is_zero(A[static_cast<std::size_t>(d)])) --d;
+                const int d = grado_desde(K, A, db - 1);
                 std::swap(A, B);
                 da = db;
                 db = d;
             } else {
-                // Otro cociente (o da < db): el paso de siempre, a % b.
-                const Poly PA(K, std::vector<Elem>(A.begin(), A.begin() + (da + 1)));
-                const Poly PB(K, std::vector<Elem>(B.begin(), B.begin() + (db + 1)));
-                Poly r = PA % PB;
-                A = std::move(B);
-                da = db;
-                B = std::move(r.c_);
-                db = static_cast<int>(B.size()) - 1;
+                paso_resto_vectores(K, A, da, B, db);
             }
         }
         A.resize(static_cast<std::size_t>(da) + 1);
         return Poly(K, std::move(A)).monic();
+    }
+
+    // Grado de A mirando desde el índice d hacia abajo (-1 si todo es nulo).
+    static int grado_desde(const Field& K, const std::vector<Elem>& A, int d) {
+        while (d >= 0 && K.is_zero(A[static_cast<std::size_t>(d)])) --d;
+        return d;
+    }
+
+    // Otro cociente (o da < db): el paso de siempre, a % b, sobre los vectores
+    // A y B de grados da y db (A <- B, B <- A mod B).
+    static void paso_resto_vectores(const Field& K, std::vector<Elem>& A, int& da, std::vector<Elem>& B, int& db) {
+        const Poly PA(K, std::vector<Elem>(A.begin(), A.begin() + (da + 1)));
+        const Poly PB(K, std::vector<Elem>(B.begin(), B.begin() + (db + 1)));
+        Poly r = PA % PB;
+        A = std::move(B);
+        da = db;
+        B = std::move(r.c_);
+        db = static_cast<int>(B.size()) - 1;
     }
 
     struct ExtGcd { Poly g, x, y; };  // g = x*a + y*b, g monic
@@ -2194,8 +2225,7 @@ public:
                 const PasoEnSitio P = sin ? paso_sin_inv(K, R0, R1, m, s) : paso_con_inv(K, R0, R1, m, s);
                 // Nuevo grado del resto (los coeficientes de grado >= d1 de R0
                 // ya no se leen: el grado se lleva aparte).
-                int d = d1 - 1;
-                while (d >= 0 && K.is_zero(R0[static_cast<std::size_t>(d)])) --d;
+                const int d = grado_desde(K, R0, d1 - 1);
                 if (d >= 0) {
                     cofactor_en_sitio(K, X0, X1, T, s, P);
                     cofactor_en_sitio(K, Y0, Y1, T, s, P);
@@ -2212,11 +2242,7 @@ public:
                 paso_polinomios(K, R0, d0, R1, d1, X0, X1, Y0, Y1);
             }
         }
-        if (d0 < 0) return {zero(K), zero(K), zero(K)};
-        R0.resize(static_cast<std::size_t>(d0) + 1);
-        const Elem inv = K.inv(R0.back());
-        return {Poly(K, std::move(R0)).scalar_mul(inv), Poly(K, std::move(X0)).scalar_mul(inv),
-                Poly(K, std::move(Y0)).scalar_mul(inv)};
+        return ext_final_vec(K, std::move(R0), d0, std::move(X0), std::move(Y0));
     }
 
     // Paso sin inversión (m >= 1): R0 <- l2·R0 + (c0 + c1·x)·R1 en los grados < m.
@@ -2274,21 +2300,28 @@ public:
         const std::size_t n = std::max(n0, n1 == 0 ? std::size_t(0) : n1 + 1);
         T.resize(n);
         detail::con_acc_fma(K, [&](auto fma) {
-            for (std::size_t j = 0; j < n; ++j) {
-                if (!P.sin && j < n0) {
-                    K.acc_set(s, x0[j]);
-                } else {
-                    K.acc_clear(s);
-                    if (j < n0) fma(s, P.l2, x0[j]);
-                }
-                if (j < n1) fma(s, P.c0, x1[j]);
-                if (j >= 1 && j - 1 < n1) fma(s, P.c1, x1[j - 1]);
-                T[j] = K.acc_reduce(s);
-            }
+            for (std::size_t j = 0; j < n; ++j) T[j] = termino_cofactor(K, fma, s, P, x0, x1, j);
         });
         while (!T.empty() && K.is_zero(T.back())) T.pop_back();
         x0.swap(x1);
         x1.swap(T);
+    }
+
+    // Coeficiente j de e·x0 + c0·x1 + c1·x·x1 (ver cofactor_en_sitio).
+    template <class Fma>
+    [[gnu::always_inline]] static Elem termino_cofactor(const Field& K, const Fma& fma, typename Field::Acc& s,
+                                                        const PasoEnSitio& P, const std::vector<Elem>& x0,
+                                                        const std::vector<Elem>& x1, std::size_t j) {
+        const std::size_t n0 = x0.size(), n1 = x1.size();
+        if (!P.sin && j < n0) {
+            K.acc_set(s, x0[j]);
+        } else {
+            K.acc_clear(s);
+            if (j < n0) fma(s, P.l2, x0[j]);
+        }
+        if (j < n1) fma(s, P.c0, x1[j]);
+        if (j >= 1 && j - 1 < n1) fma(s, P.c1, x1[j - 1]);
+        return K.acc_reduce(s);
     }
 
     // Otro cociente (o d0 < d1, o un cuerpo sin paso exacto en sitio): el paso
@@ -2401,32 +2434,46 @@ public:
             d0 = d1;
             d1 = dr;
             while (!Q.empty() && Q.back() == 0) Q.pop_back();  // (el principal nunca es 0)
-            // El original calcula q·x1 y q·y1 con la regla Auto, que pide las
-            // tablas FFT (y, la primera vez, la raíz con el generador
-            // aleatorio) si el producto cabe en la FFT y tiene >= 64
-            // coeficientes.  Se reproduce esa llamada para que el consumo del
-            // generador sea idéntico.
-            for (const std::vector<W>* x1 : {&X1, &Y1}) {
-                if (Q.empty() || x1->empty() || !K.fft_cache_.empty()) continue;
-                const std::size_t L = Q.size() + x1->size() - 1;
-                if (L >= 64 && fft::fft_exponent(K, L) >= 0) (void)fft::tables(K, fft::ceil_log2(L));
-            }
-            auto actualiza = [&](std::vector<W>& x0, std::vector<W>& x1) {
-                std::vector<W> t;
-                if (Q.size() <= 64 || x1.empty()) {
-                    t = euclides::menos_producto(x0, Q, x1, p);
-                } else {  // cociente grande (raro): producto rápido sin generador
-                    const Poly PQ(K, std::vector<Elem>(Q.begin(), Q.end()));
-                    const Poly PX(K, std::vector<Elem>(x1.begin(), x1.end()));
-                    const Poly PT = Poly(K, std::vector<Elem>(x0.begin(), x0.end())) - PQ.mul_no_rng(PX);
-                    t.assign(PT.c_.begin(), PT.c_.end());
-                }
-                x0 = std::move(x1);
-                x1 = std::move(t);
-            };
-            actualiza(X0, X1);
-            actualiza(Y0, Y1);
+            pide_tablas_como_original(K, Q, X1);
+            pide_tablas_como_original(K, Q, Y1);
+            cofactor_w(K, Q, X0, X1, p);
+            cofactor_w(K, Q, Y0, Y1, p);
         }
+        return ext_final_vec(K, std::move(R0), d0, std::move(X0), std::move(Y0));
+    }
+
+    // El original calcula q·x1 y q·y1 con la regla Auto, que pide las tablas
+    // FFT (y, la primera vez, la raíz con el generador aleatorio) si el
+    // producto cabe en la FFT y tiene >= 64 coeficientes.  Se reproduce esa
+    // llamada para que el consumo del generador sea idéntico.
+    static void pide_tablas_como_original(const Field& K, const std::vector<euclides::W>& Q,
+                                          const std::vector<euclides::W>& x1) {
+        if (Q.empty() || x1.empty() || !K.fft_cache_.empty()) return;
+        const std::size_t L = Q.size() + x1.size() - 1;
+        if (L >= 64 && fft::fft_exponent(K, L) >= 0) (void)fft::tables(K, fft::ceil_log2(L));
+    }
+
+    // (x0, x1) <- (x1, x0 - q·x1) en palabras.
+    static void cofactor_w(const Field& K, const std::vector<euclides::W>& Q, std::vector<euclides::W>& x0,
+                           std::vector<euclides::W>& x1, euclides::W p) {
+        using euclides::W;
+        std::vector<W> t;
+        if (Q.size() <= 64 || x1.empty()) {
+            t = euclides::menos_producto(x0, Q, x1, p);
+        } else {  // cociente grande (raro): producto rápido sin generador
+            const Poly PQ(K, std::vector<Elem>(Q.begin(), Q.end()));
+            const Poly PX(K, std::vector<Elem>(x1.begin(), x1.end()));
+            const Poly PT = Poly(K, std::vector<Elem>(x0.begin(), x0.end())) - PQ.mul_no_rng(PX);
+            t.assign(PT.c_.begin(), PT.c_.end());
+        }
+        x0 = std::move(x1);
+        x1 = std::move(t);
+    }
+
+    // (mcd mónico, x, y) a partir del último resto R0 (de grado d0; -1 si es
+    // nulo) y de sus cofactores X0 e Y0, como vectores.  (En Fp64, W es Elem.)
+    static ExtGcd ext_final_vec(const Field& K, std::vector<Elem> R0, int d0, std::vector<Elem> X0,
+                                std::vector<Elem> Y0) {
         if (d0 < 0) return {zero(K), zero(K), zero(K)};
         R0.resize(static_cast<std::size_t>(d0) + 1);
         const Elem inv = K.inv(R0.back());
@@ -2537,7 +2584,7 @@ public:
             if constexpr (std::is_same_v<Field, Fp64>) {
                 // Fase 8: sin NTT para este tamaño, la tabla de x^(n+i) mod m
                 // (namespace tabla) si ya está construida o si ya compensa.
-                if (tab_ && d1 <= nn && usa_tabla()) return Poly(m_.field(), tabla::reduce(m_.field(), tab_->t, a.c_));
+                if (reduce_tabla_aplicable(nn, d1)) return Poly(m_.field(), tabla::reduce(m_.field(), tab_->t, a.c_));
             }
             if (newton) return reduce_newton(a, nn, d1);
             return reduce_escolar(a);
@@ -2551,6 +2598,14 @@ public:
         {
             return d1 >= medio::minimo(m_.field().modulus64()) && ntt_sin_rng(m_.field(), 2 * d1 - 1) &&
                    ntt_sin_rng(m_.field(), nn);
+        }
+
+        // ¿Tabla de reducción (Fp64) para d1 coeficientes de cociente?  Si ya
+        // está construida o si ya compensa construirla (usa_tabla).
+        bool reduce_tabla_aplicable(std::size_t nn, std::size_t d1) const
+            requires std::is_same_v<Field, Fp64>
+        {
+            return tab_ && d1 <= nn && usa_tabla();
         }
 
         // Calcula (una vez) el inverso de rev(m) módulo x^nn.
@@ -2728,23 +2783,25 @@ public:
                     detail::cuadrado_acc(K, fma, acc.data(), A, na);
                 else
                     detail::producto_acc(K, fma, acc.data(), A, na, B, nb);
-                // División escolar: de mayor a menor grado, se reduce el
-                // coeficiente principal y se resta factor·x^(dr-n)·m (sumando
-                // (-factor)·m_j).  El término j = n no se acumula: se anula
-                // exactamente y ese acumulador no se vuelve a leer.
-                for (std::size_t dr = L; dr-- > n;) {
-                    const Elem lr = K.acc_reduce(acc[dr]);
-                    if (K.is_zero(lr)) continue;
-                    const Elem nf = K.neg(monico_ ? lr : K.mul(lr, inv_lead_));
-                    auto* fila = acc.data() + (dr - n);
-                    for (std::size_t j = 0; j < n; ++j) fma(fila[j], nf, M[j]);
-                }
+                divide_en_acc(K, fma, acc.data(), L, M, n);
             });
-            const std::size_t k = std::min(L, n);
-            std::vector<Elem> r;
-            r.reserve(k);
-            for (std::size_t i = 0; i < k; ++i) r.push_back(K.acc_reduce(acc[i]));
-            return Poly(K, std::move(r));
+            return Poly(K, detail::reduce_acc(K, acc.data(), std::min(L, n)));
+        }
+
+        // División escolar sobre los acumuladores acc[0..L) por m (M, de grado
+        // n): de mayor a menor grado, se reduce el coeficiente principal y se
+        // resta factor·x^(dr-n)·m (sumando (-factor)·m_j).  El término j = n no
+        // se acumula: se anula exactamente y ese acumulador no se vuelve a leer.
+        template <class Fma>
+        [[gnu::always_inline]] void divide_en_acc(const Field& K, const Fma& fma, typename Field::Acc* acc,
+                                                  std::size_t L, const Elem* M, std::size_t n) const {
+            for (std::size_t dr = L; dr-- > n;) {
+                const Elem lr = K.acc_reduce(acc[dr]);
+                if (K.is_zero(lr)) continue;
+                const Elem nf = K.neg(monico_ ? lr : K.mul(lr, inv_lead_));
+                auto* fila = acc + (dr - n);
+                for (std::size_t j = 0; j < n; ++j) fma(fila[j], nf, M[j]);
+            }
         }
     };
 
@@ -2907,10 +2964,7 @@ public:
                     for (std::size_t t = 0; t < P.size(); ++t) fma(s[t], ci, P[t]);
                 }
             });
-            std::vector<Elem> r;
-            r.reserve(n);
-            for (auto& a : s) r.push_back(K.acc_reduce(a));
-            return Poly(K, std::move(r));
+            return Poly(K, detail::reduce_acc(K, s.data(), n));
         }
 
         // combina en cuerpos sin acumulación perezosa.
@@ -2959,14 +3013,14 @@ public:
             k_ = std::max<std::size_t>(1, std::min(n, kFrobPresupuesto / n));
         }
         const Reducer& reducer() const { return red_; }
+        bool compone_tras_cambio() const { return h1_ && pasos_ < gastado_ && compone_ya() && rng_intacto(); }
         // Siguiente término: de H = H_{i-1} a H_i.
         Poly siguiente(const Poly& H) {
             // Fase 6: tras un cambio de módulo (pasos_ < gastado_), componer ya
             // si lo gastado en potencias con todos los módulos paga el
             // precálculo con el nuevo (compone_ya) y el pow_mod sustituido no
             // tocaría el generador.
-            if (!comp_ && h1_ && pasos_ < gastado_ && compone_ya() && rng_intacto())
-                comp_.emplace(*h1_, red_, k_);
+            if (!comp_ && compone_tras_cambio()) comp_.emplace(*h1_, red_, k_);
             if (comp_) return comp_->compose(H);
             Poly r = pow_mod(H, q_, red_);
             ++pasos_;
@@ -3056,25 +3110,31 @@ public:
         a.require_same_field(m);
         const Field& K = a.field();
         if (k < 0) { a = inv_mod(a, m); k = -k; }
-        if (a.K_ == m.K_) {
-            // Fase 9: con base x (el primer paso de Frobenius de is_irreducible,
-            // distinct_degree y factor), de izquierda a derecha (ver pow_x_mod).
-            if (es_x(a)) {
-                const PowX plan = pow_x_plan(K, k, m.degree());
-                if (plan != PowX::No) {
-                    if (plan == PowX::ConRaiz) (void)fft::tables(K, 6);  // la raíz que habría pedido el original
-                    return pow_x_mod(K, k, red);
-                }
-            }
-            // Fase 9: base general con ventana deslizante, si ahorra productos
-            // y ningún producto puede tocar el generador (ver pow_mod_ventana).
-            if (m.degree() >= 1 && k > 0) {
-                const PlanVentana plan = plan_ventana(k);
-                if (plan.w != 0 && productos_sin_rng(K, 2 * static_cast<std::size_t>(m.degree()) - 1))
-                    return pow_mod_ventana(a % m, k, red, plan);
+        if (a.K_ == m.K_)
+            if (std::optional<Poly> r = pow_mod_atajo(K, a, k, red)) return std::move(*r);
+        return pow_mod_binario(std::move(a), std::move(k), red);
+    }
+
+    // Los caminos rápidos de pow_mod (k >= 0, a y el módulo sobre el mismo
+    // cuerpo); nullopt si ninguno aplica.
+    static std::optional<Poly> pow_mod_atajo(const Field& K, const Poly& a, const BigInt& k, const Reducer& red) {
+        const Poly& m = red.modulus();
+        // Fase 9: con base x (el primer paso de Frobenius de is_irreducible,
+        // distinct_degree y factor), de izquierda a derecha (ver pow_x_mod).
+        if (es_x(a)) {
+            const PowX plan = pow_x_plan(K, k, m.degree());
+            if (plan != PowX::No) {
+                if (plan == PowX::ConRaiz) (void)fft::tables(K, 6);  // la raíz que habría pedido el original
+                return pow_x_mod(K, k, red);
             }
         }
-        return pow_mod_binario(std::move(a), std::move(k), red);
+        // Fase 9: base general con ventana deslizante, si ahorra productos
+        // y ningún producto puede tocar el generador (ver pow_mod_ventana).
+        if (m.degree() < 1 || k <= 0) return std::nullopt;
+        const PlanVentana plan = plan_ventana(k);
+        if (plan.w != 0 && productos_sin_rng(K, 2 * static_cast<std::size_t>(m.degree()) - 1))
+            return pow_mod_ventana(a % m, k, red, plan);
+        return std::nullopt;
     }
 
     // a^k mod m (k >= 0) por cuadrados sucesivos, de derecha a izquierda.
@@ -3136,33 +3196,41 @@ public:
         const unsigned long pu = fits_ulong(p) ? to_ulong(p) : 0;  // step for x^p case
 
         Poly df = derivative();
-        if (df.is_zero()) {
-            // f(x) = g(x^p); recover g via the p-th root of every p-th coeff.
-            require_pth_step(pu);
-            std::vector<Elem> g;
-            for (std::size_t i = 0; i < c_.size(); i += pu) g.push_back(K.pth_root(c_[i]));
-            return Poly(K, std::move(g)).radical();
-        }
+        // f(x) = g(x^p); recover g via the p-th root of every p-th coeff.
+        if (df.is_zero()) return raiz_p(pu).radical();
 
         Poly c = gcd(*this, df);
         Poly g = (*this / c).monic();
 
         // Strip every factor of g out of f; what remains is a perfect p-th power.
-        Poly residue = *this;
-        while (true) {
-            Poly y = gcd(residue, g);
-            if (y.degree() <= 0) break;
-            residue = residue / y;
-        }
+        Poly residue = sin_factores_de(g);
         if (residue.degree() > 0) {
-            require_pth_step(pu);
-            std::vector<Elem> h;
-            for (std::size_t i = 0; i < residue.c_.size(); i += pu) h.push_back(K.pth_root(residue.c_[i]));
-            Poly g2 = Poly(K, std::move(h)).radical();
+            Poly g2 = residue.raiz_p(pu).radical();
             return (g * g2) / gcd(g, g2);  // lcm(g, g2)
         }
         return g;
     }
+
+private:
+    // g con g(x^p) = *this: raíz p-ésima de cada p-ésimo coeficiente (pu = p).
+    Poly raiz_p(unsigned long pu) const {
+        require_pth_step(pu);
+        std::vector<Elem> g;
+        for (std::size_t i = 0; i < c_.size(); i += pu) g.push_back(K_->pth_root(c_[i]));
+        return Poly(*K_, std::move(g));
+    }
+
+    // *this sin ninguno de los factores irreducibles de g.
+    Poly sin_factores_de(const Poly& g) const {
+        Poly residue = *this;
+        while (true) {
+            Poly y = gcd(residue, g);
+            if (y.degree() <= 0) return residue;
+            residue = residue / y;
+        }
+    }
+
+public:
 
     // Distinct-degree factorization of a square-free monic g.  Returns pairs
     // (d, product-of-all-degree-d-irreducible-factors), only for d that occur.
@@ -3191,11 +3259,27 @@ public:
     }
 
 private:
-    std::vector<std::pair<int, Poly>> distinct_degree_impl(bool permitir_ks) const {
+    void valida_ddf() const {
         if (is_zero())
             throw std::invalid_argument("distinct_degree: el polinomio cero no se puede factorizar");
         if (degree() < 1)
             throw std::invalid_argument("distinct_degree: se requiere un polinomio de grado >= 1");
+    }
+
+    // Un paso de la DDF con H = x^{q^d} mod g: separa de g el producto de sus
+    // factores de grado d.
+    static void separa_grado(int d, Poly& H, const Poly& x, Poly& g, Frobenius& frob,
+                             std::vector<std::pair<int, Poly>>& out) {
+        Poly hd = gcd(H - x, g);
+        if (hd.degree() <= 0) return;
+        out.emplace_back(d, hd.monic());
+        g = g / hd;
+        H = H % g;
+        frob.cambiar_modulo(g);
+    }
+
+    std::vector<std::pair<int, Poly>> distinct_degree_impl(bool permitir_ks) const {
+        valida_ddf();
         const Field& K = *K_;
         std::vector<std::pair<int, Poly>> out;
         Poly g = monic();
@@ -3207,24 +3291,12 @@ private:
             H = frob.siguiente(H);  // H_1: el mismo primer paso en los dos caminos
             if (productos_sin_rng(K)) return ddf_ks(g, H, frob);
             // Camino original, con H_1 ya calculado.
-            Poly hd = gcd(H - x, g);
-            if (hd.degree() > 0) {
-                out.emplace_back(d, hd.monic());
-                g = g / hd;
-                H = H % g;
-                frob.cambiar_modulo(g);
-            }
+            separa_grado(d, H, x, g, frob, out);
             ++d;
         }
         while (g.degree() >= 2 * d) {
             H = frob.siguiente(H);           // H = x^{q^d} (mod g)
-            Poly hd = gcd(H - x, g);
-            if (hd.degree() > 0) {
-                out.emplace_back(d, hd.monic());
-                g = g / hd;
-                H = H % g;
-                frob.cambiar_modulo(g);
-            }
+            separa_grado(d, H, x, g, frob, out);
             ++d;
         }
         if (g.degree() > 0) out.emplace_back(g.degree(), g.monic());
@@ -3260,8 +3332,7 @@ private:
         const std::size_t prod_q = mpz_sizeinbase(q.get_mpz_t(), 2) + mpz_popcount(q.get_mpz_t()) - 1;
         std::vector<std::pair<int, Poly>> out;
         const int n = g.degree();
-        int l = 1;
-        while (l * l < (n + 1) / 2) ++l;  // l = ceil(sqrt(n/2))
+        const int l = raiz_techo(static_cast<std::size_t>((n + 1) / 2));  // l = ceil(sqrt(n/2))
         const std::size_t L = static_cast<std::size_t>(l);
         const std::size_t gigantes = static_cast<std::size_t>((n / 2 + l - 1) / l);  // como mucho
 
@@ -3271,29 +3342,20 @@ private:
         std::vector<Poly> h = pasos_pequenos_ks(g, H1, L, *red, q, prod_q);
 
         std::optional<Composer> comp;  // composición con h_l (pasos gigantes), si conviene
-        auto preparar = [&](std::size_t usos) {
-            const std::size_t m = static_cast<std::size_t>(M.degree());
-            comp.reset();
-            if (ks_componer(m, usos, L, prod_q)) comp.emplace(h[L], *red, ks_potencias(m));
-        };
+        auto preparar = [&](std::size_t usos) { prepara_composer_ks(comp, h[L], *red, usos, L, prod_q); };
         preparar(gigantes);
         Poly G = h[L];
         for (int j = 1;; ++j) {
             const int lo = l * (j - 1) + 1, hi = l * j;
             if (g.degree() < 2 * lo) break;
             if (j > 1) G = comp ? comp->compose(G) : elevar_q(std::move(G), L, q, *red);
-            // I = prod_{i<l} (G - h_i) mod M
-            Poly I = G - h[0];
-            for (int i = 1; i < l; ++i) I = red->mulmod(I, G - h[static_cast<std::size_t>(i)]);
-            Poly r = gcd(I, g);
+            Poly r = gcd(producto_intervalo_ks(G, h, L, *red), g);
             if (r.degree() <= 0) continue;
             g = g / r;
             separa_por_grados_ks(std::move(r), lo, hi, G, h, out);
             if (g.degree() > 0 && 2 * g.degree() <= M.degree()) {
                 M = g;
-                for (auto& hh : h) hh = hh % M;
-                G = G % M;
-                red.emplace(M);
+                reduce_todo_ks(M, h, G, red);
                 // Pasos gigantes que quedan, como mucho: hasta grado deg g / 2.
                 const int quedan = (g.degree() / 2 - hi + l - 1) / l;
                 preparar(static_cast<std::size_t>(std::max(0, quedan)));
@@ -3303,11 +3365,40 @@ private:
         return out;
     }
 
+    // ceil(sqrt(m)) (1 si m <= 1).
+    static int raiz_techo(std::size_t m) {
+        std::size_t k = 1;
+        while (k * k < m) ++k;
+        return static_cast<int>(k);
+    }
+
     // Potencias guardadas de Brent-Kung para módulo de grado m (ddf_ks).
     static std::size_t ks_potencias(std::size_t m) {
-        std::size_t k = 1;
-        while (k * k < m) ++k;  // k = ceil(sqrt(m))
+        const std::size_t k = static_cast<std::size_t>(raiz_techo(m));
         return std::max<std::size_t>(1, std::min(k, kFrobPresupuesto / std::max<std::size_t>(1, m)));
+    }
+
+    // comp <- composición con h_l si conviene para `usos` pasos gigantes de L
+    // potencias q (si no, vacío: se elevará).
+    static void prepara_composer_ks(std::optional<Composer>& comp, const Poly& hL, const Reducer& red,
+                                    std::size_t usos, std::size_t L, std::size_t prod_q) {
+        const std::size_t m = static_cast<std::size_t>(red.modulus().degree());
+        comp.reset();
+        if (ks_componer(m, usos, L, prod_q)) comp.emplace(hL, red, ks_potencias(m));
+    }
+
+    // I = prod_{i<L} (G - h_i) mod el módulo de red.
+    static Poly producto_intervalo_ks(const Poly& G, const std::vector<Poly>& h, std::size_t L, const Reducer& red) {
+        Poly I = G - h[0];
+        for (std::size_t i = 1; i < L; ++i) I = red.mulmod(I, G - h[i]);
+        return I;
+    }
+
+    // Cambio al módulo M (divisor del anterior): reduce h y G y rehace red.
+    static void reduce_todo_ks(const Poly& M, std::vector<Poly>& h, Poly& G, std::optional<Reducer>& red) {
+        for (auto& hh : h) hh = hh % M;
+        G = G % M;
+        red.emplace(M);
     }
 
     // ¿Componer (true) o elevar (false) para `usos` pasos de s potencias q, con
@@ -3377,14 +3468,7 @@ public:
     //     propio; para que no haya un bucle infinito, tras kMaxSplitAttempts
     //     intentos fallidos se lanza std::invalid_argument.
     std::vector<Poly> equal_degree(int r) const {
-        if (r < 1)
-            throw std::invalid_argument("equal_degree: r debe ser >= 1");
-        if (is_zero())
-            throw std::invalid_argument("equal_degree: el polinomio cero no se puede factorizar");
-        if (degree() < 1)
-            throw std::invalid_argument("equal_degree: se requiere un polinomio de grado >= 1");
-        if (degree() % r != 0)
-            throw std::invalid_argument("equal_degree: el grado debe ser múltiplo de r");
+        valida_equal_degree(r);
         std::vector<Poly> factors;
         std::vector<Poly> stack;
         stack.push_back(monic());
@@ -3514,6 +3598,18 @@ public:
     }
 
 private:
+    // Precondiciones comprobables de equal_degree (lanza std::invalid_argument).
+    void valida_equal_degree(int r) const {
+        if (r < 1)
+            throw std::invalid_argument("equal_degree: r debe ser >= 1");
+        if (is_zero())
+            throw std::invalid_argument("equal_degree: el polinomio cero no se puede factorizar");
+        if (degree() < 1)
+            throw std::invalid_argument("equal_degree: se requiere un polinomio de grado >= 1");
+        if (degree() % r != 0)
+            throw std::invalid_argument("equal_degree: el grado debe ser múltiplo de r");
+    }
+
     const Field* K_;
     std::vector<Elem> c_;
 
@@ -4060,27 +4156,24 @@ private:
         const Field& K = a.field();
         const int n = a.degree();
         const int m = (n + 1) / 2;
-        if (b.is_zero() || b.degree() < m) return {identidad(K), a, b};
+        if (bajo_grado(b, m)) return {identidad(K), a, b};
         if (n < static_cast<int>(kHgcdMin)) return hgcd_base_w(a, b, m);
         const std::size_t um = static_cast<std::size_t>(m);
         HgcdRes r1 = hgcd_rem_w(div_xk(a, um), div_xk(b, um), true);
         Poly al = mod_xk(a, um), bl = mod_xk(b, um);
         aplicar_w(r1.M, al, bl);
         Poly A = sube_suma(r1.A, um, al), B = sube_suma(r1.B, um, bl);
-        if (B.is_zero() || B.degree() < m) return {std::move(r1.M), std::move(A), std::move(B)};
+        if (bajo_grado(B, m)) return {std::move(r1.M), std::move(A), std::move(B)};
         Mat2 QR = std::move(r1.M);
-        if (con_matriz) {
+        if (con_matriz)
             paso(A, B, QR);
-        } else {
-            Poly r = A % B;
-            A = std::move(B);
-            B = std::move(r);
-        }
-        if (B.is_zero() || B.degree() < m) return {std::move(QR), std::move(A), std::move(B)};
+        else
+            paso_resto(A, B);
+        if (bajo_grado(B, m)) return {std::move(QR), std::move(A), std::move(B)};
         const int k = 2 * m - A.degree();
         if (k < 0) {
             // No debería ocurrir (Thull-Yap); por seguridad, pasos clásicos.
-            while (!B.is_zero() && B.degree() >= m) paso(A, B, QR);
+            pasos_clasicos(A, B, QR, m);
             return {std::move(QR), std::move(A), std::move(B)};
         }
         const std::size_t uk = static_cast<std::size_t>(k);
@@ -4713,9 +4806,9 @@ private:
 
         const std::size_t m = std::max(na, nb) / 2;
         const std::size_t naL = trimmed_len(K, a, std::min(m, na));
-        const std::size_t naH = (m < na) ? na - m : 0;  // ya recortada (a lo está)
+        const std::size_t naH = mitad_alta(na, m);  // ya recortada (a lo está)
         const std::size_t nbL = same ? naL : trimmed_len(K, b, std::min(m, nb));
-        const std::size_t nbH = (m < nb) ? nb - m : 0;
+        const std::size_t nbH = mitad_alta(nb, m);
 
         const bool par = par_depth > 0 && std::min(na, nb) >= par_karatsuba_min(K);
         const int child = par ? par_depth - 1 : 0;
@@ -4753,6 +4846,9 @@ private:
         Poly pb(K, std::vector<Elem>(b, b + nb));
         return std::move(pa.mul_school(pb).c_);
     }
+
+    // Longitud de la mitad alta x[m..n) (0 si m >= n).
+    static std::size_t mitad_alta(std::size_t n, std::size_t m) { return m < n ? n - m : 0; }
 
     // Producto de dos vistas recortadas; vacío si alguna lo está.
     static std::vector<Elem> producto_vistas(const Field& K, const Elem* x, std::size_t nx, const Elem* y,
@@ -4808,9 +4904,6 @@ private:
         const Field& K = g.field();
         const BigInt q = K.cardinality();
         const bool even_char = (K.characteristic() == 2);
-        // For char 2 we need the number of squarings in the trace map:
-        // s = log2(q), trace over F_{q^r}/F_2 uses s*r squarings.
-        const unsigned long s = even_char ? (bit_length(q) - 1) : 0;
 
         std::optional<Reducer> red;     // fase 9: solo con la norma por Frobenius
         std::optional<Composer> frob;   // t -> t^q mod g
@@ -4826,35 +4919,51 @@ private:
             if (a.degree() <= 0) continue;
             Poly b(K);
             if (frob) {
-                Poly N = a, t = a;
-                for (int j = 1; j < r; ++j) {
-                    t = frob->compose(t);              // a^(q^j) mod g
-                    N = red->mulmod_no_rng(N, t);  // a^(1 + q + ... + q^j) mod g
-                }
-                b = pow_mod(std::move(N), e_norma, *red) - one(K);
+                b = norma_menos_uno(std::move(a), r, *frob, *red, e_norma);
             } else if (!even_char) {
                 BigInt e = (ipow(q, static_cast<unsigned long>(r)) - 1) / 2;
                 b = pow_mod(a, e, g) - one(K);
             } else {
                 // Fase 9: las reducciones usan un Reducer (inverso de Newton o
                 // tabla amortizados entre los s·r cuadrados) en lugar de una
-                // división completa cada vez, y la suma no se reduce: trace y
-                // cur ya tienen grado < deg g.  Mismos restos: mismo b.  (En
-                // característica 2 no hay FFT ni consumo del generador.)
+                // división completa cada vez.  (En característica 2 no hay FFT
+                // ni consumo del generador.)  La traza de F_{q^r} sobre F_2
+                // son s·r cuadrados, con s = log2(q).
                 if (!red) red.emplace(g);
-                Poly trace = zero(K), cur = a;
-                for (unsigned long i = 0; i < s * static_cast<unsigned long>(r); ++i) {
-                    trace = trace + cur;
-                    cur = red->mulmod(cur, cur);
-                }
-                b = trace;
+                const unsigned long s = bit_length(q) - 1;
+                b = traza(std::move(a), s * static_cast<unsigned long>(r), *red);
             }
             Poly d = gcd(b, g);
-            if (d.degree() > 0 && d.degree() < g.degree()) return d;
+            if (es_factor_propio(d, g)) return d;
         }
         throw std::invalid_argument(
             "equal_degree: no se encuentra un factor propio; la entrada no es producto de "
             "irreducibles distintos de grado r");
+    }
+
+    // ¿Es d un divisor propio (ni constante ni asociado) de g?
+    static bool es_factor_propio(const Poly& d, const Poly& g) { return d.degree() > 0 && d.degree() < g.degree(); }
+
+    // N^e - 1 con N = a · a^q · ... · a^(q^(r-1)) mod g (norma por Frobenius;
+    // frob eleva a q componiendo, red reduce módulo g).
+    static Poly norma_menos_uno(Poly a, int r, const Composer& frob, const Reducer& red, const BigInt& e) {
+        Poly N = a, t = std::move(a);
+        for (int j = 1; j < r; ++j) {
+            t = frob.compose(t);            // a^(q^j) mod g
+            N = red.mulmod_no_rng(N, t);    // a^(1 + q + ... + q^j) mod g
+        }
+        return pow_mod(std::move(N), e, red) - one(red.modulus().field());
+    }
+
+    // a + a^2 + a^4 + ... (pasos términos) mod g.  La suma no se reduce: los
+    // sumandos ya tienen grado < deg g.  Mismos restos: mismo resultado.
+    static Poly traza(Poly a, unsigned long pasos, const Reducer& red) {
+        Poly trace = zero(a.field());
+        for (unsigned long i = 0; i < pasos; ++i) {
+            trace = trace + a;
+            a = red.mulmod(a, a);
+        }
+        return trace;
     }
 };
 

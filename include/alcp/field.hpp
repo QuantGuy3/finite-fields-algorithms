@@ -27,6 +27,7 @@
 #include <concepts>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace alcp {
 
@@ -127,6 +128,15 @@ template <class F, class Fma>
         if (K.is_zero(A[i])) continue;
         for (std::size_t j = 0; j < nb; ++j) fma(acc[i + j], A[i], B[j]);
     }
+}
+
+// Los k primeros acumuladores, reducidos.
+template <class F>
+inline std::vector<typename F::Elem> reduce_acc(const F& K, typename F::Acc* acc, std::size_t k) {
+    std::vector<typename F::Elem> r;
+    r.reserve(k);
+    for (std::size_t i = 0; i < k; ++i) r.push_back(K.acc_reduce(acc[i]));
+    return r;
 }
 
 // El cuadrado de A sobre acumuladores, por simetría: acc[2i] += A[i]^2 y, para
